@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>文析助手 · 网页传文件</title>
+  <title>文析助手 · 局域网传输</title>
   <link rel="stylesheet" href="/web/app.css">
   <script src="/web/sha256.js" defer></script>
   <script src="/web/app.js" defer></script>
@@ -25,26 +25,44 @@
     <symbol id="icon-folder" viewBox="0 0 24 24">
       <path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2" />
     </symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24">
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
+      <path d="M7 11l5 5l5 -5" />
+      <path d="M12 4v12" />
+    </symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24">
+      <path d="M10 14a4 4 0 0 0 5.66 0l3 -3a4 4 0 0 0 -5.66 -5.66l-1 1" />
+      <path d="M14 10a4 4 0 0 0 -5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1 -1" />
+    </symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24">
+      <path d="M12 3l8 3v6c0 4.5 -3.2 8 -8 9c-4.8 -1 -8 -4.5 -8 -9v-6z" />
+      <path d="M9 12l2 2l4 -4" />
+    </symbol>
   </svg>
   <header class="topbar">
     <div class="navigation">
-      <a class="brand" href="/" aria-label="文析助手网页互传首页">文析助手</a>
-      <span class="navigation-title">设备互联</span>
-      <span class="network">局域网</span>
+      <a class="brand" href="/" aria-label="文析助手局域网传输首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-text">文析助手</span>
+      </a>
+      <span class="navigation-title">局域网传输</span>
+      <span class="network"><span class="network-dot" aria-hidden="true"></span>局域网</span>
     </div>
   </header>
   <main>
     <section id="pair-view" class="pair-view" aria-labelledby="pair-title">
       <div class="pair-heading">
+        <p class="eyebrow">设备互联</p>
         <h1 id="pair-title">连接这台设备</h1>
-        <p class="pair-description">用浏览器收发文件。</p>
+        <p class="pair-description">在浏览器里收发文件、查看分享，并让这台设备替你下载。</p>
         <p id="pair-help">在文析助手「设备互联」中查看 6 位连接码。</p>
         <div class="pair-capabilities">
-          <p>发送文件与文件夹<span>从本机选择，或直接拖入网页。</span></p>
-          <p>下载设备分享<span>连接后查看设备分享的文件。</span></p>
+          <p><svg class="capability-icon" aria-hidden="true" focusable="false"><use href="#icon-file-upload" /></svg><span class="capability-body"><strong>发送文件与文件夹</strong><span>从本机选择，或直接拖入网页。</span></span></p>
+          <p><svg class="capability-icon" aria-hidden="true" focusable="false"><use href="#icon-download" /></svg><span class="capability-body"><strong>下载设备分享</strong><span>连接后查看设备分享的文件。</span></span></p>
+          <p><svg class="capability-icon" aria-hidden="true" focusable="false"><use href="#icon-link" /></svg><span class="capability-body"><strong>添加下载任务</strong><span>粘贴链接，让这台设备下载到它的下载目录。</span></span></p>
         </div>
       </div>
-      <form id="pair-form">
+      <form id="pair-form" class="card pair-card">
         <div class="form-group">
           <div class="form-row code-row">
             <label for="pair-code">连接码</label>
@@ -56,22 +74,22 @@
           </div>
         </div>
         <p id="pair-error" class="error form-error" role="alert" hidden></p>
-        <button id="pair-submit" class="primary" type="submit">连接设备</button>
-        <p class="footnote pair-footnote">请保持文析助手的设备互联开启。</p>
+        <button id="pair-submit" class="primary block" type="submit">连接设备</button>
+        <p class="footnote pair-footnote"><svg class="inline-icon" aria-hidden="true" focusable="false"><use href="#icon-shield" /></svg>仅限同一局域网，连接码 4 小时内有效。请保持文析助手的设备互联开启。</p>
       </form>
     </section>
     <section id="transfer-view" hidden>
-      <div class="device-group">
+      <div class="device-group card">
         <div class="device-identity">
           <p class="device-label">已连接设备</p>
           <h1 id="device-name">这台设备</h1>
         </div>
-        <button id="disconnect" class="text-button" type="button">断开连接</button>
+        <button id="disconnect" class="secondary" type="button">断开连接</button>
       </div>
       <p id="connection-error" class="notice error" role="alert" hidden></p>
       <div class="transfer-layout">
-        <section class="send-panel" aria-labelledby="send-title">
-          <div class="section-heading"><h2 id="send-title">发送到设备</h2></div>
+        <section class="send-panel card" aria-labelledby="send-title">
+          <div class="section-heading"><svg class="heading-icon" aria-hidden="true" focusable="false"><use href="#icon-file-upload" /></svg><h2 id="send-title">发送到设备</h2></div>
           <div id="dropzone" class="dropzone" aria-describedby="upload-help">
             <svg class="drop-icon" aria-hidden="true" focusable="false"><use href="#icon-file-upload" /></svg>
             <p class="drop-title"><span class="drag-hint">将文件拖到这里</span><span class="touch-hint">选择要发送的文件</span></p>
@@ -88,7 +106,7 @@
             </div>
           </div>
           <p id="upload-help" class="footnote">中断后可重试，同名文件自动编号。</p>
-          <div class="section-heading queue-heading"><h3>发送队列</h3><span id="queue-count">0 个文件</span></div>
+          <div class="section-heading sub-heading"><h3>发送队列</h3><span id="queue-count" class="count-chip">0 个文件</span></div>
           <div class="queue-group">
             <p id="queue-empty" class="empty">还没有选择文件</p>
             <ul id="upload-list" class="file-list" aria-label="发送队列"></ul>
@@ -98,8 +116,8 @@
             </div>
           </div>
         </section>
-        <section class="receive-panel" aria-labelledby="receive-title">
-          <div class="section-heading"><h2 id="receive-title">从设备下载</h2><button id="refresh" class="text-button" type="button">刷新</button></div>
+        <section class="receive-panel card" aria-labelledby="receive-title">
+          <div class="section-heading"><svg class="heading-icon" aria-hidden="true" focusable="false"><use href="#icon-download" /></svg><h2 id="receive-title">从设备下载</h2><button id="refresh" class="text-button" type="button">刷新</button></div>
           <div class="shares-group">
             <p id="shares-empty" class="empty">这台设备暂时没有分享文件</p>
             <ul id="share-list" class="file-list" aria-label="可下载的分享"></ul>
@@ -108,6 +126,33 @@
           <p class="footnote download-note">保存位置和进度见浏览器下载列表。单文件支持续传；ZIP 中断后需重新下载。</p>
         </section>
       </div>
+      <section class="task-panel card" aria-labelledby="task-title">
+        <div class="section-heading"><svg class="heading-icon" aria-hidden="true" focusable="false"><use href="#icon-link" /></svg><h2 id="task-title">添加下载任务</h2></div>
+        <form id="task-form" class="task-form">
+          <div class="task-inputs">
+            <div class="form-row">
+              <label for="task-text">链接或分享文案</label>
+              <textarea id="task-text" name="text" rows="4" maxlength="16384" autocomplete="off" spellcheck="false" placeholder="粘贴网盘分享文案、直链或 ED2K 链接" aria-describedby="task-help" required></textarea>
+            </div>
+            <div class="form-row task-code-row">
+              <label for="task-code">提取码（可选）</label>
+              <input id="task-code" name="code" type="text" inputmode="latin" maxlength="12" pattern="[A-Za-z0-9]{1,12}" autocomplete="off" placeholder="链接里没有时填写">
+            </div>
+          </div>
+          <p id="task-error" class="error form-error" role="alert" hidden></p>
+          <div class="task-actions">
+            <button id="task-submit" class="primary" type="submit">添加下载</button>
+            <span id="task-help" class="footnote task-help">文件保存到这台设备的默认下载目录；每次提交一个链接。</span>
+          </div>
+        </form>
+        <p id="task-disabled" class="footnote" hidden>此版本不支持网页添加下载任务，请在这台设备的文析助手里新建下载。</p>
+        <div class="section-heading sub-heading"><h3>任务列表</h3><span id="task-count" class="count-chip">0 个任务</span></div>
+        <div class="task-group">
+          <p id="task-empty" class="empty">还没有添加下载任务</p>
+          <ul id="task-list" class="task-list" aria-label="下载任务"></ul>
+        </div>
+        <p class="footnote">完整进度、暂停和删除请在这台设备的文析助手下载页操作。</p>
+      </section>
       <p class="page-footnote">关闭文析助手或设备互联后，连接会结束。</p>
     </section>
   </main>

@@ -320,6 +320,8 @@ extension _LanServer on LanService {
         final message = error is AppException ? error.message : '设备请求失败，请重新连接';
         final status = error is _LanRequestError
             ? error.status
+            : error is LanWebTaskException
+            ? error.status
             : error is LanBrowserException
             ? error.status
             : error is DownloadSpaceException
@@ -327,6 +329,11 @@ extension _LanServer on LanService {
             : error is _LanConnectionError
             ? 503
             : 400;
+        final code = error is _LanRequestError
+            ? error.code
+            : error is LanWebTaskException
+            ? error.code
+            : null;
         if (browserRead && browserPath) {
           _browserPage(
             response,
@@ -335,7 +342,11 @@ extension _LanServer on LanService {
             status: status,
           );
         } else {
-          _reply(response, {'error': message}, status: status);
+          _reply(
+            response,
+            {'error': message, if (code != null) 'code': code},
+            status: status,
+          );
         }
       } catch (_) {}
     } finally {

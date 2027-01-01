@@ -22,7 +22,7 @@
     while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
     return `${n.toFixed(n >= 10 ? 1 : 2)} ${units[i]}`;
   };
-  const fail = (message, status = 0) => Object.assign(new Error(message), { status });
+  const fail = (message, status = 0, code = "") => Object.assign(new Error(message), { status, code });
   const terminal = task => task.state === "done" || task.state === "cancelled";
   const showError = (element, message) => { element.textContent = message || ""; element.hidden = !message; };
   const persist = () => {
@@ -49,7 +49,7 @@
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const data = await response.json();
-      if (!response.ok) throw fail(data.error || "请求失败，请重试", response.status);
+      if (!response.ok) throw fail(data.error || "请求失败，请重试", response.status, data.code);
       return data;
     } catch (error) {
       if (error.status !== undefined) throw error;
@@ -68,6 +68,21 @@
     return data;
   };
   const check = task => { if (task.cancelled) throw fail("已取消", -1); };
+
+  const taskStateLabels = {
+    queued: "排队中",
+    resolving: "正在解析分享",
+    listing: "正在读取文件列表",
+    collecting: "正在收集文件",
+    enqueuing: "正在加入下载队列",
+    done: "已加入下载队列",
+    failed: "失败",
+    cancelled: "已取消",
+  };
+  const taskTerminal = task => ["done", "failed", "cancelled"].includes(task.state);
+  const taskRows = new Map();
+  let taskEnabled = false, submittingTask = false, pendingTask = null;
+  const shownTaskFiles = 8;
 
   function fileIcon(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -94,6 +109,7 @@
       let row = rows.get(task.id);
       if (!row) {
         const element = document.createElement("li"); element.className = "file-row";
+        element.dataset.state = task.state;
         const icon = fileIcon("file-upload");
         const content = document.createElement("div"); content.className = "file-content";
         const name = document.createElement("p"); name.className = "file-name"; name.textContent = task.path;
@@ -132,6 +148,7 @@
       row.retry.hidden = !["error", "missing"].includes(task.state);
       row.retry.disabled = !connected;
       row.cancel.hidden = terminal(task);
+      row.element.dataset.state = task.state;
     }
   }
 
@@ -284,6 +301,7 @@
     $("shares-empty").hidden = shares.length > 0;
     for (const share of shares) {
       const row = document.createElement("li"); row.className = "file-row";
+      row.dataset.state = "share";
       const icon = fileIcon(share.archive ? "folder" : "file");
       const content = document.createElement("div"); content.className = "file-content";
       const name = document.createElement("p"); name.className = "file-name"; name.textContent = share.name;
@@ -315,8 +333,99 @@
     render(true);
   }
 
+  function renderTasks(list) {
+    const tasks = Array.isArray(list) ? list.slice(0, 50) : [];
+    const visibleIds = new Set(tasks.map(task => task.id));
+    for (const [key, row] of taskRows) {
+      if (!visibleIds.has(key)) { row.element.remove(); taskRows.delete(key); }
+    }
+    $("task-count").textContent = `${tasks.length} 个任务`;
+    $("task-empty").hidden = tasks.length > 0;
+    for (const task of tasks) {
+      let row = taskRows.get(task.id);
+      if (!row) {
+        const element = document.createElement("li"); element.className = "task-row";
+        element.dataset.state = task.state;
+        const head = document.createElement("div"); head.className = "task-head";
+        const name = document.createElement("p"); name.className = "task-name";
+        const state = document.createElement("span"); state.className = "task-state";
+        head.append(name, state);
+        const meta = document.createElement("p"); meta.className = "task-meta";
+        const files = document.createElement("ul"); files.className = "task-files";
+        const more = document.createElement("p"); more.className = "task-more";
+        const controls = document.createElement("div"); controls.className = "task-controls";
+        const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "取消";
+        const taskId = task.id;
+        cancel.onclick = () => cancelTask(taskId);
+        controls.append(cancel);
+        element.append(head, meta, files, more, controls);
+        row = { element, name, state, meta, files, more, cancel, fileRows: new Map() };
+        taskRows.set(task.id, row);
+        $("task-list").append(element);
+      }
+      const fileList = Array.isArray(task.files) ? task.files : [];
+      row.name.textContent = fileList.length ? `${fileList.length} 个文件` : "下载任务";
+      row.state.textContent = taskStateLabels[task.state] || task.state || "";
+      const notes = [];
+      if (task.stage) notes.push(task.stage);
+      if (task.error) notes.push(task.error);
+      row.meta.textContent = notes.join(" · ");
+      row.meta.classList.toggle("error", task.state === "failed");
+      row.meta.hidden = notes.length === 0;
+      row.cancel.hidden = taskTerminal(task);
+      row.cancel.disabled = !connected;
+      row.element.dataset.state = task.state;
+      const shown = fileList.slice(0, shownTaskFiles);
+      const shownKeys = new Set(shown.map((file, index) => `${index}:${file.name}`));
+      for (const [key, sub] of row.fileRows) {
+        if (!shownKeys.has(key)) { sub.element.remove(); row.fileRows.delete(key); }
+      }
+      shown.forEach((file, index) => {
+        const key = `${index}:${file.name}`;
+        let sub = row.fileRows.get(key);
+        if (!sub) {
+          const element = document.createElement("li"); element.className = "task-file";
+          const fileName = document.createElement("p"); fileName.className = "task-file-name";
+          const fileMeta = document.createElement("p"); fileMeta.className = "task-file-meta";
+          const bar = document.createElement("progress"); bar.max = 1;
+          bar.setAttribute("aria-label", `${file.name || "文件"} 下载进度`);
+          element.append(fileName, fileMeta, bar);
+          sub = { element, fileName, fileMeta, bar };
+          row.fileRows.set(key, sub);
+          row.files.append(element);
+        }
+        const total = Number.isFinite(file.total) ? file.total : 0;
+        const downloaded = Number.isFinite(file.downloaded) ? file.downloaded : 0;
+        const ratio = Number.isFinite(file.progress) ? file.progress : (total > 0 ? downloaded / total : 0);
+        const bits = [];
+        if (file.status) bits.push(file.status);
+        if (total > 0) bits.push(`${size(downloaded)} / ${size(total)}`);
+        if (file.speed > 0) bits.push(`${size(file.speed)}/s`);
+        if (file.error) bits.push(file.error);
+        sub.fileName.textContent = file.name || "";
+        sub.fileMeta.textContent = bits.join(" · ");
+        sub.fileMeta.classList.toggle("error", Boolean(file.error));
+        sub.bar.value = Math.min(1, Math.max(0, ratio));
+        sub.bar.hidden = ratio >= 1;
+      });
+      const hidden = fileList.length - shown.length;
+      row.more.textContent = hidden > 0 ? `还有 ${hidden} 个文件，完整列表见这台设备的下载页` : "";
+      row.more.hidden = hidden <= 0;
+    }
+  }
+
+  async function cancelTask(taskId) {
+    try {
+      await api(`/web/tasks/${taskId}`, "DELETE");
+    } catch (error) {
+      if (error.status !== 404) showError($("task-error"), error.message);
+    }
+    await refresh();
+  }
+
   function loseSession(message) {
     connected = false;
+    taskEnabled = false; pendingTask = null;
     $("pair-view").hidden = false; $("transfer-view").hidden = true;
     showError($("pair-error"), message);
   }
@@ -326,13 +435,16 @@
     refreshing = true;
     try {
       const data = await api("/web/session");
-      connected = true; enabled = data.uploadEnabled;
+      connected = true; enabled = data.uploadEnabled; taskEnabled = data.taskEnabled === true;
       chunkSize = Math.min(2 * 1024 * 1024, data.chunkSize || chunkSize);
       $("pair-view").hidden = true; $("transfer-view").hidden = false;
       $("device-name").textContent = data.name;
       $("file-input").disabled = $("folder-input").disabled = !enabled;
       if (!enabled) $("upload-help").textContent = "此版本仅支持网页下载，请更新应用后上传文件。";
       renderShares(data.shares || []); restore(data.uploads || []);
+      $("task-form").hidden = !taskEnabled;
+      $("task-disabled").hidden = taskEnabled;
+      renderTasks(data.tasks || []);
       showError($("connection-error"), ""); pump();
     } catch (error) {
       if (error.status === 401) { if (!initial) loseSession(error.message); }
@@ -349,6 +461,31 @@
     finally { $("pair-submit").disabled = false; }
   };
   $("file-input").onchange = event => { addFiles(Array.from(event.target.files)); event.target.value = ""; };
+  $("task-form").onsubmit = async event => {
+    event.preventDefault();
+    if (!connected || !taskEnabled || submittingTask) return;
+    const text = $("task-text").value.trim(), code = $("task-code").value.trim();
+    showError($("task-error"), "");
+    if (!text) { showError($("task-error"), "请粘贴链接或分享文案"); return; }
+    // A lost reply may already have created the task; reuse its ID so the
+    // retry is idempotent instead of adding the same link twice.
+    if (!pendingTask || pendingTask.text !== text || pendingTask.code !== code) {
+      pendingTask = { id: id(), text, code };
+    }
+    submittingTask = true; $("task-submit").disabled = true;
+    try {
+      await api("/web/tasks", "POST", { id: pendingTask.id, text, code: code || undefined });
+      pendingTask = null;
+      $("task-text").value = ""; $("task-code").value = "";
+      await refresh();
+    } catch (error) {
+      if (error.status === 401) loseSession(error.message);
+      else showError($("task-error"), error.message);
+      if (error.status && error.status >= 400 && error.status < 500) pendingTask = null;
+    } finally {
+      submittingTask = false; $("task-submit").disabled = false;
+    }
+  };
   $("folder-input").onchange = event => { addFiles(Array.from(event.target.files)); event.target.value = ""; };
   $("folder-button").hidden = !("webkitdirectory" in $("folder-input"));
   $("refresh").onclick = () => refresh();
@@ -357,6 +494,7 @@
   $("disconnect").onclick = async () => {
     if (tasks.some(t => !terminal(t)) && !confirm("断开连接会取消未完成的传输，是否继续？")) return;
     $("disconnect").disabled = true;
+    pendingTask = null;
     try {
       for (const t of tasks.filter(t => !terminal(t))) await cancelTask(t);
       await api("/web/logout", "POST"); loseSession("");

@@ -25,6 +25,7 @@ import 'lan_files.dart';
 import 'lan_models.dart';
 import 'lan_qr.dart';
 import 'lan_unicast_discovery.dart';
+import 'lan_web_tasks.dart';
 
 part 'lan_server.dart';
 part 'lan_discovery.dart';
@@ -59,8 +60,9 @@ class _LanSession {
 }
 
 class _LanRequestError extends AppException {
-  const _LanRequestError(super.message, this.status);
+  const _LanRequestError(super.message, this.status, {this.code});
   final int status;
+  final String? code;
 }
 
 class _LanConnectionError extends AppException {
@@ -102,6 +104,7 @@ class LanService extends ChangeNotifier {
   final StateStore store;
   final LanFiles files;
   final LanBrowserReceiver? browserReceiver;
+  LanWebTasks? webTasks;
   final Future<void> Function()? foreground;
   final bool discoveryEnabled;
   final bool unicastDiscovery;
@@ -920,6 +923,7 @@ class LanService extends ChangeNotifier {
   Future<void> stop() => _lifecycle.run(_stop);
   Future<void> _stop() async {
     _running = false;
+    await webTasks?.cancelAll();
     _httpDiscoveryTimer?.cancel();
     _httpDiscoveryTimer = null;
     _httpDiscoveryScope?.cancel();

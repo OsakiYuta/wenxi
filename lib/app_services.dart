@@ -58,6 +58,7 @@ import 'lan/lan_service.dart';
 import 'lan/lan_download_route.dart';
 import 'lan/lan_files.dart';
 import 'lan/lan_browser_receiver.dart';
+import 'lan/lan_web_tasks.dart';
 import 'download/download_shutdown.dart';
 import 'download/download_overlay.dart';
 import 'download/transfer_http.dart';
@@ -395,6 +396,12 @@ class AppServices extends ChangeNotifier {
           ? mobileDataDownloads.confirm
           : null,
       foreground: backgroundTransfers ? (_) => transferActivity.sync() : null,
+    );
+    lan.webTasks = LanWebTasks(
+      cloud: CloudRepositoryLanWebTaskCloud(cloud),
+      downloads: DownloadManagerLanWebTaskDownloads(downloads),
+      checkCloud: control.checkCloud,
+      clock: clock,
     );
     navigationTransfers = NavigationTransfers(
       changes: Listenable.merge([downloads, uploads, rapidTransfers]),

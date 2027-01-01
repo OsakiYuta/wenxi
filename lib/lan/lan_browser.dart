@@ -17,6 +17,7 @@ extension _LanBrowser on LanService {
     if (_forwardedSession(request) != null) {
       throw const _LanRequestError('网页连接请求无效', 403);
     }
+    _pruneBrowserSessions();
     final cookies = request.cookies
         .where((cookie) => cookie.name == _browserCookie)
         .toList();
@@ -36,6 +37,7 @@ extension _LanBrowser on LanService {
       if (!entry.value.expires.isAfter(clock())) {
         _browserSessions.remove(entry.key);
         unawaited(browserReceiver?.cancelOwner(entry.value.id));
+        unawaited(webTasks?.cancelOwner(entry.value.id));
       }
     }
   }
@@ -43,6 +45,14 @@ extension _LanBrowser on LanService {
   LanBrowserReceiver get _browserReceiver =>
       browserReceiver ??
       (throw const _LanRequestError('此版本尚未提供网页接收，请更新应用', 503));
+
+  LanWebTasks get _webTasks =>
+      webTasks ??
+      (throw const _LanRequestError(
+        '网页下载任务尚未启用，请更新应用或在桌面端检查配置',
+        503,
+        code: 'disabled',
+      ));
 
   Future<void> _browserRoute(HttpRequest request, String remote) async {
     final response = request.response, path = request.uri.path;
@@ -136,6 +146,7 @@ extension _LanBrowser on LanService {
     final session = _browserAuthorize(request, remote);
     if (request.method == 'POST' && path == '/web/logout') {
       _browserSessions.removeWhere((key, value) => identical(value, session));
+      await webTasks?.cancelOwner(session.id);
       await browserReceiver?.cancelOwner(session.id);
       response.cookies.add(
         Cookie(_browserCookie, '')
@@ -167,7 +178,29 @@ extension _LanBrowser on LanService {
             )
             .toList(),
         'uploads': browserReceiver?.status(session.id) ?? [],
+        'taskEnabled': webTasks != null,
+        'tasks': webTasks?.tasksFor(session.id) ?? const <Json>[],
       });
+    } else if (request.method == 'POST' && path == '/web/tasks') {
+      final tasks = _webTasks;
+      _reply(
+        response,
+        tasks.submit(session.id, await _readBody(request)),
+        status: 202,
+      );
+    } else if (request.method == 'GET' && path == '/web/tasks') {
+      _reply(response, {
+        'tasks': webTasks?.tasksFor(session.id) ?? const <Json>[],
+      });
+    } else if (request.method == 'DELETE' &&
+        parts.length == 3 &&
+        parts[0] == 'web' &&
+        parts[1] == 'tasks') {
+      final id = parts[2];
+      if (!_webTasks.cancel(session.id, id)) {
+        throw const _LanRequestError('下载任务不存在', 404);
+      }
+      _reply(response, {'id': id, 'state': 'cancelled'});
     } else if (request.method == 'POST' && path == '/web/uploads') {
       final value = await _browserReceiver.prepare(
         session.id,

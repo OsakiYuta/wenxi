@@ -72,12 +72,22 @@
 
 网页布局另参考 PairDrop 的主要操作与设备状态分层、LocalSend 的网页上传入口和拖放反馈，以及 copyparty 直接展示文件列表的方式。仅参考交互和信息组织，沿用本项目页面、图标和协议实现。
 
+### 网页创建下载任务
+
+配对后的网页可粘贴直链、ED2K 或账号网盘分享链接创建本机下载，复用桌面端链接识别、网盘收集、下载计划、队列、空间预算和任务进度。磁力、种子、未接入网盘及不支持分享解析的网盘只提示到桌面端处理；网盘分享只走账号解析，不提供公益解析或登录、验证码、解析密码交互。
+
+`POST /web/tasks` 接受 32 位小写十六进制任务 ID、1–16384 字符文本和可选提取码，请求体仍限制为 256 KiB。校验通过后立即返回 `202 {"id":"…","state":"queued"}`，解析在后台运行，整体最多 90 秒。同一网页会话重复提交相同 ID、文本和提取码时复用已有任务；同一 ID 对应不同内容返回 `conflict`。`GET /web/tasks` 与 `GET /web/session` 的 `tasks` 返回该浏览器最近的任务（新建在前，最多 50 条）；分享任务依次经过 `queued`、`resolving`、`listing`、`collecting`、`enqueuing` 到 `done`，直链和 ED2K 从 `queued` 进入 `enqueuing`，异常或取消进入 `failed`、`cancelled`。文件项只提供文件名、状态、进度、字节数、速度和固定失败提示，不返回下载 URL、来源会话、账号、请求头、目标目录或保存路径。
+
+任务接口沿用网页 Cookie、Host、Origin、来源 IP 和 4 小时会话校验。未挂载任务服务时，`/web/session` 的 `taskEnabled` 为 `false`，两个任务读取入口返回空数组，创建和删除入口返回 503 `disabled`。`DELETE /web/tasks/<id>` 取消该任务自己的解析请求上下文并返回 `cancelled`，已经交给下载管理器的任务和用户文件保持不变。登出、会话过期或关闭设备互联会取消对应网页会话尚未完成的解析。每个网页会话最多保留 4 个未完成任务，全局最多 8 个；任务记录保留最近 50 条。
+
+同步校验错误返回 400（字段无效，不含机器码）、`no_link`、`multiple_links`、409（`unsupported_link`、`passcode_invalid`、`login_required`、`parser_password_required`、`captcha_required`、`cloud_disabled`、`conflict`）、429（`queue_full`）或 503（`disabled`）。分享、收集和入队等后台失败写入任务的 `error` 与 `code`，使用同一组机器码以及 `space_insufficient` 和 `timeout`；90 秒超时只终止本次解析，不删除已创建的任务。审计日志只记录链接类别、平台、字节数、状态和耗时，不记录链接、提取码、文件名或账号。
+
 ## 验证
 
 自动测试覆盖单向防火墙、无 UDP 发现、配对及消息响应丢失、反向连接重连、文件流截断、取消读取、乱序数据、错误范围、文件修改和分享结束。真实 Windows Gopeed 集成测试覆盖文件夹和空文件、暂停、接收端重启后的断点恢复、整文件 SHA256，以及旧 HTTP 任务兼容。
 
 地址和启动回归另覆盖共享网段边界、链路本地地址枚举、物理/虚拟网卡顺序、扫码和 HTTP Host 校验、地址读取失败、取消、端口回退、前台启动失败后的重新开启。
 
-网页回归使用 `test/lan_browser_test.dart`、`test/lan_browser_panel_test.dart`、`test/device_link_page_test.dart` 和 `test/download_location_picker_test.dart`，覆盖匿名隐私、Cookie/owner 隔离、分块重放、中断与并发、空间不足、取消/关闭、校验和保存重试、同名保留、缓存丢失、ZIP 解包、手机固定目录、电脑独立目录和二维码地址失效。`node --test tool/tests/lan-browser.test.cjs` 对照 Node SHA-256 校验 HTTP 网页使用的增量算法；真实浏览器另检查页面深浅色、窄屏、文件选择、刷新续传、网络中断及浏览器下载。
+网页回归使用 `test/lan_browser_test.dart`、`test/lan_web_tasks_test.dart`、`test/lan_browser_panel_test.dart`、`test/device_link_page_test.dart` 和 `test/download_location_picker_test.dart`，覆盖匿名隐私、Cookie/owner 隔离、分块重放、中断与并发、空间不足、取消/关闭、校验和保存重试、同名保留、缓存丢失、ZIP 解包、手机固定目录、电脑独立目录和二维码地址失效，并验证网页下载任务的授权、后台状态、错误码、幂等、配额和字段白名单。`node --test tool/tests/lan-browser.test.cjs` 对照 Node SHA-256 校验 HTTP 网页使用的增量算法；真实浏览器另检查页面深浅色、窄屏、文件选择、刷新续传、网络中断及浏览器下载。
 
 手机性能、实际路由器和跨平台双机环境仍需安装新版本实测，自动测试不代表固定的成功率或传输速度提升。
