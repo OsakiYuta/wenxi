@@ -50,6 +50,33 @@
     </div>
   </header>
   <main>
+    <section class="task-panel card" aria-labelledby="task-title">
+      <div class="section-heading"><svg class="heading-icon" aria-hidden="true" focusable="false"><use href="#icon-link" /></svg><h2 id="task-title">添加下载任务</h2></div>
+      <form id="task-form" class="task-form">
+        <div class="task-inputs">
+          <div class="form-row">
+            <label for="task-text">链接或分享文案</label>
+            <textarea id="task-text" name="text" rows="4" maxlength="16384" autocomplete="off" spellcheck="false" placeholder="粘贴网盘分享文案、直链或 ED2K 链接" aria-describedby="task-help" required></textarea>
+          </div>
+          <div class="form-row task-code-row">
+            <label for="task-code">提取码（可选）</label>
+            <input id="task-code" name="code" type="text" inputmode="latin" maxlength="12" pattern="[A-Za-z0-9]{1,12}" autocomplete="off" placeholder="链接里没有时填写">
+          </div>
+        </div>
+        <p id="task-error" class="error form-error" role="alert" hidden></p>
+        <div class="task-actions">
+          <button id="task-submit" class="primary" type="submit">添加下载</button>
+          <span id="task-help" class="footnote task-help">同一局域网内无需连接码。文件保存到这台设备的默认下载目录；每次提交一个链接。</span>
+        </div>
+      </form>
+      <p id="task-disabled" class="footnote" hidden>此版本不支持网页添加下载任务，请在这台设备的文析助手里新建下载。</p>
+      <div class="section-heading sub-heading"><h3>任务列表</h3><span id="task-count" class="count-chip">0 个任务</span></div>
+      <div class="task-group">
+        <p id="task-empty" class="empty">还没有添加下载任务</p>
+        <ul id="task-list" class="task-list" aria-label="下载任务"></ul>
+      </div>
+      <p class="footnote">完整进度、暂停和删除请在这台设备的文析助手下载页操作。</p>
+    </section>
     <section id="pair-view" class="pair-view" aria-labelledby="pair-title">
       <div class="pair-heading">
         <p class="eyebrow">设备互联</p>
@@ -126,33 +153,6 @@
           <p class="footnote download-note">保存位置和进度见浏览器下载列表。单文件支持续传；ZIP 中断后需重新下载。</p>
         </section>
       </div>
-      <section class="task-panel card" aria-labelledby="task-title">
-        <div class="section-heading"><svg class="heading-icon" aria-hidden="true" focusable="false"><use href="#icon-link" /></svg><h2 id="task-title">添加下载任务</h2></div>
-        <form id="task-form" class="task-form">
-          <div class="task-inputs">
-            <div class="form-row">
-              <label for="task-text">链接或分享文案</label>
-              <textarea id="task-text" name="text" rows="4" maxlength="16384" autocomplete="off" spellcheck="false" placeholder="粘贴网盘分享文案、直链或 ED2K 链接" aria-describedby="task-help" required></textarea>
-            </div>
-            <div class="form-row task-code-row">
-              <label for="task-code">提取码（可选）</label>
-              <input id="task-code" name="code" type="text" inputmode="latin" maxlength="12" pattern="[A-Za-z0-9]{1,12}" autocomplete="off" placeholder="链接里没有时填写">
-            </div>
-          </div>
-          <p id="task-error" class="error form-error" role="alert" hidden></p>
-          <div class="task-actions">
-            <button id="task-submit" class="primary" type="submit">添加下载</button>
-            <span id="task-help" class="footnote task-help">文件保存到这台设备的默认下载目录；每次提交一个链接。</span>
-          </div>
-        </form>
-        <p id="task-disabled" class="footnote" hidden>此版本不支持网页添加下载任务，请在这台设备的文析助手里新建下载。</p>
-        <div class="section-heading sub-heading"><h3>任务列表</h3><span id="task-count" class="count-chip">0 个任务</span></div>
-        <div class="task-group">
-          <p id="task-empty" class="empty">还没有添加下载任务</p>
-          <ul id="task-list" class="task-list" aria-label="下载任务"></ul>
-        </div>
-        <p class="footnote">完整进度、暂停和删除请在这台设备的文析助手下载页操作。</p>
-      </section>
       <p class="page-footnote">关闭文析助手或设备互联后，连接会结束。</p>
     </section>
   </main>

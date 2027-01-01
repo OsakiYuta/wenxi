@@ -137,8 +137,19 @@ void main() {
     Json? body,
     String? cookie,
     Map<String, String> headers = const {},
+    String source = '127.0.0.1',
   }) async {
-    final req = await client.openUrl(method, service.base().resolve(path));
+    final uri = service.base().resolve(path);
+    // A task belongs to its source address, so a second address is needed to
+    // exercise per-device isolation and the global quota.
+    final scoped = source == '127.0.0.1'
+        ? client
+        : (HttpClient()
+            ..findProxy = (_) => 'DIRECT'
+            ..connectionFactory = ((uri, _, _) =>
+                Socket.startConnect(uri.host, uri.port, sourceAddress: source)));
+    if (!identical(scoped, client)) addTearDown(scoped.close);
+    final req = await scoped.openUrl(method, uri);
     req.followRedirects = false;
     if (cookie != null) req.headers.set(HttpHeaders.cookieHeader, cookie);
     headers.forEach(req.headers.set);
@@ -192,15 +203,17 @@ void main() {
   }
 
   Future<Json> submit(
-    String cookie, {
+    String? cookie, {
     required String id,
     String text = 'https://example.com/files/demo.bin',
     String? code,
+    String source = '127.0.0.1',
   }) async {
     final result = await request(
       '/web/tasks',
       method: 'POST',
       cookie: cookie,
+      source: source,
       body: {'id': id, 'text': text, 'code': ?code},
     );
     expect(result.status, 202);
@@ -208,13 +221,14 @@ void main() {
   }
 
   Future<Json> waitTask(
-    String cookie,
+    String? cookie,
     String id, {
     required String state,
+    String source = '127.0.0.1',
   }) async {
     final watch = Stopwatch()..start();
     while (watch.elapsed < const Duration(seconds: 5)) {
-      final result = await request('/web/tasks', cookie: cookie);
+      final result = await request('/web/tasks', cookie: cookie, source: source);
       expect(result.status, 200);
       final task = result.json
           .list('tasks')
@@ -257,9 +271,9 @@ void main() {
     HttpOverrides.global = null;
   });
 
-  test('未配对时不能创建网页下载任务', () async {
+  test('任务入口无需连接码，上传和分享仍需配对', () async {
     mountTasks();
-    final result = await request(
+    final created = await request(
       '/web/tasks',
       method: 'POST',
       body: {
@@ -267,8 +281,19 @@ void main() {
         'text': 'https://example.com/files/demo.bin',
       },
     );
+    expect(created.status, 202);
+    final listed = await request('/web/tasks');
+    expect(listed.status, 200);
+    expect(listed.json.list('tasks'), hasLength(1));
+
+    // Pairing still guards everything that reads or writes device files.
+    final result = await request(
+      '/web/uploads',
+      method: 'POST',
+      body: {'id': lanId(), 'path': 'a.txt', 'size': 1, 'sha256': '0' * 64},
+    );
     expect(result.status, 401);
-    expect(downloads.calls, isEmpty);
+    expect((await request('/web/session')).status, 401);
   });
 
   test('未挂载任务服务时禁用状态和新入口', () async {
@@ -431,9 +456,11 @@ void main() {
       expect(encoded, isNot(contains(forbidden)));
     }
 
+    // Tasks belong to the source address, so another cookie from the same
+    // address still sees the same list.
     final otherCookie = await pair();
     final otherTasks = await request('/web/tasks', cookie: otherCookie);
-    expect(otherTasks.json.list('tasks'), isEmpty);
+    expect(otherTasks.json.list('tasks'), hasLength(1));
   });
 
   test('后台登录、提取码、验证码、解析密码和空间错误带机器码', () async {
@@ -578,7 +605,7 @@ void main() {
     expect(retained.list('files'), hasLength(direct.list('files').length));
   });
 
-  test('登出取消该浏览器未完成的解析', () async {
+  test('登出不取消解析，关闭互联才取消', () async {
     cloud.shareGate = Completer<void>();
     cloud.shareStarted = Completer<void>();
     mountTasks();
@@ -595,20 +622,22 @@ void main() {
       cookie: cookie,
     );
     expect(logout.status, 200);
+    // Tasks belong to the source address, so a pairing logout leaves them alone.
+    expect(service.webTasks!.activeOperations, 1);
     cloud.shareGate!.complete();
     await until(() => service.webTasks!.activeOperations == 0);
-    expect(cloud.listCalls, isEmpty);
-    expect(downloads.calls, isEmpty);
-    expect((await request('/web/tasks', cookie: cookie)).status, 401);
+    expect(cloud.listCalls, hasLength(1));
+    // The paired session is gone, but the open task route still answers.
+    expect((await request('/web/session', cookie: cookie)).status, 401);
+    expect((await request('/web/tasks')).status, 200);
   });
 
-  test('每个会话最多 4 个未完成任务，全局最多 8 个', () async {
+  test('每个来源地址最多 4 个未完成任务，全局最多 8 个', () async {
     cloud.shareGate = Completer<void>();
     mountTasks();
-    final firstCookie = await pair();
     for (var index = 0; index < 4; index++) {
       await submit(
-        firstCookie,
+        null,
         id: lanId(),
         text: 'https://pan.quark.cn/s/queue${index}first',
       );
@@ -616,7 +645,6 @@ void main() {
     final sessionFull = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: firstCookie,
       body: {
         'id': lanId(),
         'text': 'https://pan.quark.cn/s/queuefull',
@@ -625,19 +653,18 @@ void main() {
     expect(sessionFull.status, 429);
     expect(sessionFull.json.str('code'), 'queue_full');
 
-    final secondCookie = await pair();
     for (var index = 0; index < 4; index++) {
       await submit(
-        secondCookie,
+        null,
         id: lanId(),
         text: 'https://pan.quark.cn/s/queue${index}second',
+        source: '127.0.0.2',
       );
     }
-    final thirdCookie = await pair();
     final globalFull = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: thirdCookie,
+      source: '127.0.0.3',
       body: {
         'id': lanId(),
         'text': 'https://pan.quark.cn/s/globalfull',
@@ -645,6 +672,22 @@ void main() {
     );
     expect(globalFull.status, 429);
     expect(globalFull.json.str('code'), 'queue_full');
+
+    // Each address sees only its own tasks.
+    final own = await request('/web/tasks');
+    final other = await request('/web/tasks', source: '127.0.0.2');
+    expect(own.json.list('tasks'), hasLength(4));
+    expect(other.json.list('tasks'), hasLength(4));
+    expect(
+      own.json
+          .list('tasks')
+          .map((task) => task.str('id'))
+          .toSet()
+          .intersection(
+            other.json.list('tasks').map((task) => task.str('id')).toSet(),
+          ),
+      isEmpty,
+    );
     cloud.shareGate!.complete();
     await until(() => service.webTasks!.activeOperations == 0);
   });

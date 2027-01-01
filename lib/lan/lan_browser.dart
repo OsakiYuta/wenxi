@@ -37,7 +37,6 @@ extension _LanBrowser on LanService {
       if (!entry.value.expires.isAfter(clock())) {
         _browserSessions.remove(entry.key);
         unawaited(browserReceiver?.cancelOwner(entry.value.id));
-        unawaited(webTasks?.cancelOwner(entry.value.id));
       }
     }
   }
@@ -53,6 +52,20 @@ extension _LanBrowser on LanService {
         503,
         code: 'disabled',
       ));
+
+  /// Task routes are open to any LAN address. `_handle` already rejects
+  /// non-LAN peers, non-LAN Host headers and cross-site Origin, so the source
+  /// address is the only identity a task needs. Uploads and share downloads
+  /// keep requiring the pairing code.
+  bool _isOpenTaskRoute(String method, List<String> parts) =>
+      parts.length >= 2 &&
+      parts[0] == 'web' &&
+      parts[1] == 'tasks' &&
+      switch (method) {
+        'POST' || 'GET' => parts.length == 2,
+        'DELETE' => parts.length == 3,
+        _ => false,
+      };
 
   Future<void> _browserRoute(HttpRequest request, String remote) async {
     final response = request.response, path = request.uri.path;
@@ -143,10 +156,13 @@ extension _LanBrowser on LanService {
       _changed();
       return;
     }
+    if (_isOpenTaskRoute(request.method, parts)) {
+      await _browserTaskRoute(request, remote);
+      return;
+    }
     final session = _browserAuthorize(request, remote);
     if (request.method == 'POST' && path == '/web/logout') {
       _browserSessions.removeWhere((key, value) => identical(value, session));
-      await webTasks?.cancelOwner(session.id);
       await browserReceiver?.cancelOwner(session.id);
       response.cookies.add(
         Cookie(_browserCookie, '')
@@ -179,28 +195,8 @@ extension _LanBrowser on LanService {
             .toList(),
         'uploads': browserReceiver?.status(session.id) ?? [],
         'taskEnabled': webTasks != null,
-        'tasks': webTasks?.tasksFor(session.id) ?? const <Json>[],
+        'tasks': webTasks?.tasksFor(remote) ?? const <Json>[],
       });
-    } else if (request.method == 'POST' && path == '/web/tasks') {
-      final tasks = _webTasks;
-      _reply(
-        response,
-        tasks.submit(session.id, await _readBody(request)),
-        status: 202,
-      );
-    } else if (request.method == 'GET' && path == '/web/tasks') {
-      _reply(response, {
-        'tasks': webTasks?.tasksFor(session.id) ?? const <Json>[],
-      });
-    } else if (request.method == 'DELETE' &&
-        parts.length == 3 &&
-        parts[0] == 'web' &&
-        parts[1] == 'tasks') {
-      final id = parts[2];
-      if (!_webTasks.cancel(session.id, id)) {
-        throw const _LanRequestError('下载任务不存在', 404);
-      }
-      _reply(response, {'id': id, 'state': 'cancelled'});
     } else if (request.method == 'POST' && path == '/web/uploads') {
       final value = await _browserReceiver.prepare(
         session.id,
@@ -263,6 +259,30 @@ extension _LanBrowser on LanService {
     } else {
       _reply(response, {'error': '网页请求地址不存在'}, status: 404);
     }
+  }
+
+  /// Queues downloads for the requesting LAN address. The source IP is the
+  /// task owner, so each device sees only its own tasks and quota.
+  Future<void> _browserTaskRoute(HttpRequest request, String remote) async {
+    final response = request.response, parts = request.uri.pathSegments;
+    final tasks = _webTasks;
+    if (request.method == 'POST') {
+      _reply(
+        response,
+        tasks.submit(remote, await _readBody(request)),
+        status: 202,
+      );
+      return;
+    }
+    if (request.method == 'GET') {
+      _reply(response, {'tasks': tasks.tasksFor(remote)});
+      return;
+    }
+    final id = parts[2];
+    if (!tasks.cancel(remote, id)) {
+      throw const _LanRequestError('下载任务不存在', 404);
+    }
+    _reply(response, {'id': id, 'state': 'cancelled'});
   }
 
   Future<void> _serveBrowserZip(

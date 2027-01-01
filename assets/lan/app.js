@@ -81,7 +81,7 @@
   };
   const taskTerminal = task => ["done", "failed", "cancelled"].includes(task.state);
   const taskRows = new Map();
-  let taskEnabled = false, submittingTask = false, pendingTask = null;
+  let taskEnabled = false, submittingTask = false, pendingTask = null, refreshingTasks = false;
   const shownTaskFiles = 8;
 
   function fileIcon(name) {
@@ -373,7 +373,6 @@
       row.meta.classList.toggle("error", task.state === "failed");
       row.meta.hidden = notes.length === 0;
       row.cancel.hidden = taskTerminal(task);
-      row.cancel.disabled = !connected;
       row.element.dataset.state = task.state;
       const shown = fileList.slice(0, shownTaskFiles);
       const shownKeys = new Set(shown.map((file, index) => `${index}:${file.name}`));
@@ -420,12 +419,33 @@
     } catch (error) {
       if (error.status !== 404) showError($("task-error"), error.message);
     }
-    await refresh();
+    await refreshTasks();
+  }
+
+  // The task routes accept any LAN address, so this panel never depends on the
+  // pairing session and keeps working after a pairing cookie expires.
+  async function refreshTasks() {
+    if (refreshingTasks) return;
+    refreshingTasks = true;
+    try {
+      const data = await api("/web/tasks");
+      taskEnabled = true;
+      $("task-form").hidden = false; $("task-disabled").hidden = true;
+      renderTasks(data.tasks || []);
+    } catch (error) {
+      if (error.status === 503) {
+        taskEnabled = false;
+        $("task-form").hidden = true; $("task-disabled").hidden = false;
+        renderTasks([]);
+      } else if (error.status !== 401) {
+        showError($("task-error"), error.message);
+      }
+    } finally { refreshingTasks = false; }
   }
 
   function loseSession(message) {
     connected = false;
-    taskEnabled = false; pendingTask = null;
+    pendingTask = null;
     $("pair-view").hidden = false; $("transfer-view").hidden = true;
     showError($("pair-error"), message);
   }
@@ -435,16 +455,13 @@
     refreshing = true;
     try {
       const data = await api("/web/session");
-      connected = true; enabled = data.uploadEnabled; taskEnabled = data.taskEnabled === true;
+      connected = true; enabled = data.uploadEnabled;
       chunkSize = Math.min(2 * 1024 * 1024, data.chunkSize || chunkSize);
       $("pair-view").hidden = true; $("transfer-view").hidden = false;
       $("device-name").textContent = data.name;
       $("file-input").disabled = $("folder-input").disabled = !enabled;
       if (!enabled) $("upload-help").textContent = "此版本仅支持网页下载，请更新应用后上传文件。";
       renderShares(data.shares || []); restore(data.uploads || []);
-      $("task-form").hidden = !taskEnabled;
-      $("task-disabled").hidden = taskEnabled;
-      renderTasks(data.tasks || []);
       showError($("connection-error"), ""); pump();
     } catch (error) {
       if (error.status === 401) { if (!initial) loseSession(error.message); }
@@ -463,7 +480,7 @@
   $("file-input").onchange = event => { addFiles(Array.from(event.target.files)); event.target.value = ""; };
   $("task-form").onsubmit = async event => {
     event.preventDefault();
-    if (!connected || !taskEnabled || submittingTask) return;
+    if (!taskEnabled || submittingTask) return;
     const text = $("task-text").value.trim(), code = $("task-code").value.trim();
     showError($("task-error"), "");
     if (!text) { showError($("task-error"), "请粘贴链接或分享文案"); return; }
@@ -477,10 +494,9 @@
       await api("/web/tasks", "POST", { id: pendingTask.id, text, code: code || undefined });
       pendingTask = null;
       $("task-text").value = ""; $("task-code").value = "";
-      await refresh();
+      await refreshTasks();
     } catch (error) {
-      if (error.status === 401) loseSession(error.message);
-      else showError($("task-error"), error.message);
+      showError($("task-error"), error.message);
       if (error.status && error.status >= 400 && error.status < 500) pendingTask = null;
     } finally {
       submittingTask = false; $("task-submit").disabled = false;
@@ -515,6 +531,8 @@
   dropzone.ondrop = event => { event.preventDefault(); dropzone.classList.remove("drag-over"); addFiles(Array.from(event.dataTransfer.files)); };
   window.addEventListener("beforeunload", event => { if (working) { event.preventDefault(); event.returnValue = ""; } });
   setInterval(() => { if (connected && !document.hidden) refresh(); }, 4000);
+  setInterval(() => { if (!document.hidden) refreshTasks(); }, 3000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && connected) refresh(); });
   refresh(true);
+  refreshTasks();
 })();
