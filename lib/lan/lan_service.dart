@@ -33,6 +33,9 @@ part 'lan_reverse.dart';
 part 'lan_http_discovery.dart';
 part 'lan_browser.dart';
 
+/// How long a browser address counts as connected after its last request.
+const browserSeenRetention = Duration(minutes: 5);
+
 class LanShare {
   LanShare(this.manifest, this.sources);
   final LanManifest manifest;
@@ -117,11 +120,11 @@ class LanService extends ChangeNotifier {
   final _serviceZone = Zone.current;
   final _shares = <String, LanShare>{}, _peers = <String, LanPeer>{};
   final _sessions = <String, _LanSession>{};
-  final _browserSessions = <String, _LanSession>{};
   final _peerEndpoints = <String, List<Uri>>{};
   final _peerSessions =
       <String, ({String token, Uri base, DateTime expires})>{};
   final _attempts = <String, List<DateTime>>{};
+  final _browserSeen = <String, DateTime>{};
   final _reverseWorkers = <String, _LanReverseWorker>{};
   final _reverseChannels = <String, _LanReverseChannel>{};
   final _reversePending = <String, _LanReverseJob>{};
@@ -161,8 +164,7 @@ class LanService extends ChangeNotifier {
   int get activeConnections =>
       _shares.values.fold(0, (n, share) => n + share.responses.length) +
       (browserReceiver?.activeOperations ?? 0);
-  int get browserConnections =>
-      _browserSessions.values.where((s) => s.expires.isAfter(clock())).length;
+  int get browserConnections => _browserSeen.length;
   List<LanPeer> get peers =>
       _peers.values.toList()..sort((a, b) => a.name.compareTo(b.name));
   List<LanInboxItem> get inbox => List.unmodifiable(_inbox);
@@ -894,7 +896,9 @@ class LanService extends ChangeNotifier {
     _httpSeen.removeWhere((key, _) => !_peers.containsKey(key));
     _peerEndpoints.removeWhere((id, _) => !_peers.containsKey(id));
     _sessions.removeWhere((key, session) => session.expires.isBefore(now));
-    _pruneBrowserSessions();
+    _browserSeen.removeWhere(
+      (address, seen) => now.difference(seen) >= browserSeenRetention,
+    );
     browserReceiver?.prune();
     _peerSessions.removeWhere((key, session) => !session.expires.isAfter(now));
     _pruneReverseTransfers();
@@ -953,7 +957,7 @@ class LanService extends ChangeNotifier {
     _peerEndpoints.clear();
     _peerSessions.clear();
     _sessions.clear();
-    _browserSessions.clear();
+    _browserSeen.clear();
     await _server?.close(force: true);
     _server = null;
     await browserReceiver?.stop();

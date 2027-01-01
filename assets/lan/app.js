@@ -12,9 +12,6 @@
     crypto.getRandomValues(bytes);
     return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
   };
-  let browserId;
-  try { browserId = sessionStorage.getItem("wenxi-lan-id") || id(); sessionStorage.setItem("wenxi-lan-id", browserId); }
-  catch (_) { browserId = id(); }
   const size = value => {
     if (value < 1024) return `${value} B`;
     const units = ["KB", "MB", "GB", "TB"];
@@ -257,7 +254,6 @@
         catch (error) {
           next.state = next.cancelled ? "cancelled" : "error";
           next.error = next.cancelled ? "已取消" : error.message;
-          if (error.status === 401) loseSession(error.message);
           persist(); render(true);
         }
       }
@@ -422,8 +418,7 @@
     await refreshTasks();
   }
 
-  // The task routes accept any LAN address, so this panel never depends on the
-  // pairing session and keeps working after a pairing cookie expires.
+  // Every LAN address may queue a download, so this panel polls its own route.
   async function refreshTasks() {
     if (refreshingTasks) return;
     refreshingTasks = true;
@@ -437,46 +432,28 @@
         taskEnabled = false;
         $("task-form").hidden = true; $("task-disabled").hidden = false;
         renderTasks([]);
-      } else if (error.status !== 401) {
-        showError($("task-error"), error.message);
-      }
+      } else showError($("task-error"), error.message);
     } finally { refreshingTasks = false; }
   }
 
-  function loseSession(message) {
-    connected = false;
-    pendingTask = null;
-    $("pair-view").hidden = false; $("transfer-view").hidden = true;
-    showError($("pair-error"), message);
-  }
-
-  async function refresh(initial = false) {
+  async function refresh() {
     if (refreshing) return;
     refreshing = true;
     try {
       const data = await api("/web/session");
       connected = true; enabled = data.uploadEnabled;
       chunkSize = Math.min(2 * 1024 * 1024, data.chunkSize || chunkSize);
-      $("pair-view").hidden = true; $("transfer-view").hidden = false;
       $("device-name").textContent = data.name;
       $("file-input").disabled = $("folder-input").disabled = !enabled;
       if (!enabled) $("upload-help").textContent = "此版本仅支持网页下载，请更新应用后上传文件。";
       renderShares(data.shares || []); restore(data.uploads || []);
       showError($("connection-error"), ""); pump();
     } catch (error) {
-      if (error.status === 401) { if (!initial) loseSession(error.message); }
-      else if (!initial) showError($("connection-error"), error.message);
+      connected = false;
+      showError($("connection-error"), error.message);
     } finally { refreshing = false; }
   }
 
-  $("pair-form").onsubmit = async event => {
-    event.preventDefault(); $("pair-submit").disabled = true; showError($("pair-error"), "");
-    try {
-      await api("/web/pair", "POST", { code: $("pair-code").value.trim(), name: $("browser-name").value.trim(), id: browserId });
-      $("pair-code").value = ""; await refresh();
-    } catch (error) { showError($("pair-error"), error.message); }
-    finally { $("pair-submit").disabled = false; }
-  };
   $("file-input").onchange = event => { addFiles(Array.from(event.target.files)); event.target.value = ""; };
   $("task-form").onsubmit = async event => {
     event.preventDefault();
@@ -507,16 +484,6 @@
   $("refresh").onclick = () => refresh();
   $("retry-all").onclick = () => { for (const t of tasks) if (t.state === "error" && t.file) { t.state = "queued"; t.error = ""; } render(true); pump(); };
   $("cancel-all").onclick = async () => { for (const t of tasks.filter(t => !terminal(t))) await cancelTask(t); };
-  $("disconnect").onclick = async () => {
-    if (tasks.some(t => !terminal(t)) && !confirm("断开连接会取消未完成的传输，是否继续？")) return;
-    $("disconnect").disabled = true;
-    pendingTask = null;
-    try {
-      for (const t of tasks.filter(t => !terminal(t))) await cancelTask(t);
-      await api("/web/logout", "POST"); loseSession("");
-    } catch (error) { showError($("connection-error"), error.message); }
-    finally { $("disconnect").disabled = false; }
-  };
   const dropzone = $("dropzone");
   document.addEventListener("dragover", event => event.preventDefault());
   document.addEventListener("drop", event => event.preventDefault());
@@ -530,9 +497,9 @@
   dropzone.ondragleave = event => { if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove("drag-over"); };
   dropzone.ondrop = event => { event.preventDefault(); dropzone.classList.remove("drag-over"); addFiles(Array.from(event.dataTransfer.files)); };
   window.addEventListener("beforeunload", event => { if (working) { event.preventDefault(); event.returnValue = ""; } });
-  setInterval(() => { if (connected && !document.hidden) refresh(); }, 4000);
+  setInterval(() => { if (!document.hidden) refresh(); }, 4000);
   setInterval(() => { if (!document.hidden) refreshTasks(); }, 3000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && connected) refresh(); });
-  refresh(true);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); refreshTasks(); } });
+  refresh();
   refreshTasks();
 })();

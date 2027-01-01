@@ -61,7 +61,7 @@ class LanBrowserPanel extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            '在同一网络的浏览器打开下面的地址，输入本机连接码，即可上传和下载文件。',
+            '在同一网络的浏览器打开下面的地址，即可添加下载任务、上传和下载文件，无需连接码。',
             style: TextStyle(
               fontSize: 13,
               height: 1.6,
@@ -157,17 +157,8 @@ class _LanBrowserQr extends StatelessWidget {
                   lan.browserUrl(address).toString(),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 16),
                 Text(
-                  '打开网页后输入连接码 ${lan.connectionCode}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '使用系统相机或浏览器扫码打开。两台设备需连接同一网络。',
+                  '使用系统相机或浏览器扫码打开，无需连接码。两台设备需连接同一网络。',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,

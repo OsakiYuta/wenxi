@@ -82,12 +82,22 @@ void main() {
     String method = 'GET',
     Json? body,
     List<int>? data,
-    String? cookie,
     Map<String, String> headers = const {},
+    String source = '127.0.0.1',
   }) async {
-    final req = await client.openUrl(method, service.base().resolve(path));
+    final address = service.base().resolve(path);
+    // Uploads and tasks belong to their source address, so a second address
+    // is needed to exercise per-device isolation.
+    HttpClient scoped = client;
+    if (source != '127.0.0.1') {
+      scoped = HttpClient()
+        ..connectionFactory = ((target, _, _) =>
+            Socket.startConnect(target.host, target.port, sourceAddress: source))
+        ..findProxy = (_) => 'DIRECT';
+      addTearDown(scoped.close);
+    }
+    final req = await scoped.openUrl(method, address);
     req.followRedirects = false;
-    if (cookie != null) req.headers.set(HttpHeaders.cookieHeader, cookie);
     headers.forEach(req.headers.set);
     if (body != null) {
       req.headers.contentType = ContentType.json;
@@ -117,17 +127,6 @@ void main() {
     );
   }
 
-  Future<String> pair({String? cookie}) async {
-    final res = await request(
-      '/web/pair',
-      method: 'POST',
-      cookie: cookie,
-      body: {'id': lanId(), 'name': '测试浏览器', 'code': service.connectionCode},
-    );
-    expect(res.status, 200);
-    return res.headers['set-cookie']!.split(';').first;
-  }
-
   Json metadata(
     List<int> data, {
     String? id,
@@ -141,7 +140,6 @@ void main() {
   };
 
   Future<void> put(
-    String cookie,
     Json meta,
     int start,
     List<int> part, {
@@ -150,7 +148,6 @@ void main() {
     final res = await request(
       '/web/uploads/${meta.str('id')}',
       method: 'PUT',
-      cookie: cookie,
       data: part,
       headers: {
         'Content-Range':
@@ -160,11 +157,10 @@ void main() {
     expect(res.status, status);
   }
 
-  Future<LanBrowserUpload> finish(String cookie, Json meta) async {
+  Future<LanBrowserUpload> finish(Json meta) async {
     final res = await request(
       '/web/uploads/${meta.str('id')}/complete',
       method: 'POST',
-      cookie: cookie,
     );
     expect(res.status, anyOf(200, 202));
     await until(
@@ -212,7 +208,7 @@ void main() {
   });
 
   test(
-    'Anonymous page is offline, same-origin and reveals no code or shared filenames',
+    'The page is offline and same-origin, and reveals no shared filenames',
     () async {
       final source = File(p.join(root.path, 'private.txt'));
       await source.writeAsString('private');
@@ -222,7 +218,7 @@ void main() {
       final home = await request('/');
       expect(home.status, 200);
       final text = utf8.decode(home.bytes);
-      expect(text, contains('连接这台设备'));
+      expect(text, contains('添加下载任务'));
       expect(text, isNot(contains(service.connectionCode)));
       expect(text, isNot(contains(share.manifest.token)));
       expect(text, isNot(contains('private.txt')));
@@ -236,68 +232,37 @@ void main() {
         (await request('/web/app.css')).headers['content-type'],
         contains('text/css'),
       );
-      expect((await request('/web/session')).status, 401);
+      // Every LAN address may use the page; no pairing step exists.
+      final session = await request('/web/session');
+      expect(session.status, 200);
+      expect(session.json.list('shares').single.str('name'), 'private.txt');
+      expect(session.json.keys, isNot(contains('connectionCode')));
       expect(
         (await request(
           '/web/uploads',
           method: 'POST',
           body: metadata(bytes),
-        )).status,
-        401,
-      );
-      expect(
-        (await request(
-          '/web/pair',
-          method: 'POST',
-          body: {'code': service.connectionCode},
           headers: {'Origin': 'https://outside.example'},
         )).status,
         400,
       );
-      final cookie = await pair();
-      final paired = await request('/web/session', cookie: cookie);
-      expect(paired.json.list('shares').single.str('name'), 'private.txt');
-      expect(paired.json.keys, isNot(contains('connectionCode')));
-      expect((await request('/v1/shares', cookie: cookie)).status, 401);
+      // The device-to-device API keeps its own pairing and ignores the browser.
+      expect((await request('/v1/shares')).status, 401);
     },
   );
 
   test(
-    'Browser PIN shares the existing attempt limit; cookie stays HttpOnly and isolated',
+    'Paired routes are gone and a forwarded permit cannot open the page',
     () async {
-      for (var i = 0; i < 8; i++) {
-        final wrong = await request(
-          '/web/pair',
-          method: 'POST',
-          body: {'id': lanId(), 'name': '网页', 'code': 'invalid'},
-        );
-        expect(wrong.status, 403);
-      }
-      expect(
-        (await request(
-          '/web/pair',
-          method: 'POST',
-          body: {'id': lanId(), 'name': '网页', 'code': service.connectionCode},
-        )).status,
-        429,
-      );
-      now = now.add(const Duration(minutes: 1));
-      final result = await request(
-        '/web/pair',
-        method: 'POST',
-        body: {'id': lanId(), 'name': '网页', 'code': service.connectionCode},
-      );
-      final set = result.headers['set-cookie']!.toLowerCase();
-      expect(set, contains('httponly'));
-      expect(set, contains('samesite=strict'));
-      expect(set, contains('path=/web'));
-      final cookie = result.headers['set-cookie']!.split(';').first;
-      expect(await pair(cookie: cookie), cookie);
+      expect((await request('/web/pair', method: 'POST', body: {})).status, 404);
+      expect((await request('/web/logout', method: 'POST')).status, 404);
+      final session = await request('/web/session');
+      expect(session.status, 200);
+      expect(session.headers['set-cookie'], isNull);
       expect(service.browserConnections, 1);
       expect(
         (await request(
           '/web/session',
-          cookie: cookie,
           headers: {'X-AsterLink-Forwarded-Session': lanId()},
         )).status,
         isNot(200),
@@ -308,11 +273,10 @@ void main() {
   test(
     'Chunks, replay and completion save exact bytes once without overwriting names',
     () async {
-      final cookie = await pair(), meta = metadata(bytes);
+      final meta = metadata(bytes);
       final prepared = await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: meta,
       );
       expect(prepared.status, 200);
@@ -320,14 +284,12 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: cookie,
           body: meta,
         )).json.str('id'),
         meta.str('id'),
       );
-      await put(cookie, meta, 0, bytes.sublist(0, lanBrowserChunkSize));
+      await put(meta, 0, bytes.sublist(0, lanBrowserChunkSize));
       await put(
-        cookie,
         meta,
         0,
         bytes.sublist(0, lanBrowserChunkSize),
@@ -336,29 +298,26 @@ void main() {
       expect(
         (await request(
           '/web/uploads/${meta.str('id')}',
-          cookie: cookie,
         )).json.integer('offset'),
         lanBrowserChunkSize,
       );
       await put(
-        cookie,
         meta,
         lanBrowserChunkSize,
         bytes.sublist(lanBrowserChunkSize),
       );
-      final value = await finish(cookie, meta);
+      final value = await finish(meta);
       expect(value.state, LanBrowserUploadState.completed);
       expect(await File(value.savedPath!).readAsBytes(), bytes);
       expect(
         await File(p.join(root.path, 'web-cache', '${value.id}.part')).exists(),
         isFalse,
       );
-      await finish(cookie, meta);
+      await finish(meta);
       expect(files.saveCount, 1);
       expect(
         (await request(
           '/web/uploads/${value.id}',
-          cookie: cookie,
         )).json.containsKey('savedPath'),
         isFalse,
       );
@@ -367,13 +326,12 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: cookie,
           body: next,
         )).status,
         200,
       );
-      await put(cookie, next, 0, [1, 2, 3]);
-      final second = await finish(cookie, next);
+      await put(next, 0, [1, 2, 3]);
+      final second = await finish(next);
       expect(p.basename(second.savedPath!), '浏览器 & 文件 (1).txt');
       expect(await File(value.savedPath!).readAsBytes(), bytes);
       expect(store.data.list('lanBrowserReceipts'), hasLength(2));
@@ -381,15 +339,13 @@ void main() {
   );
 
   test(
-    'Names are safe, directory escapes, cross-owner access and oversized blocks fail',
+    'Names are safe, directory escapes, cross-address access and oversized blocks fail',
     () async {
-      final a = await pair(), b = await pair();
       final bad = metadata([1], path: '../outside.txt');
       expect(
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: a,
           body: bad,
         )).status,
         400,
@@ -398,20 +354,22 @@ void main() {
       final safe = await request(
         '/web/uploads',
         method: 'POST',
-        cookie: a,
         body: meta,
       );
       expect(safe.status, 200);
       expect(safe.json.str('path'), '资料/CON__bad_.txt');
       expect(
-        (await request('/web/uploads/${meta.str('id')}', cookie: b)).status,
+        (await request(
+          '/web/uploads/${meta.str('id')}',
+          source: '127.0.0.2',
+        )).status,
         404,
       );
       expect(
         (await request(
           '/web/uploads/${meta.str('id')}',
           method: 'DELETE',
-          cookie: b,
+          source: '127.0.0.2',
         )).status,
         404,
       );
@@ -419,7 +377,7 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: b,
+          source: '127.0.0.2',
           body: meta,
         )).status,
         409,
@@ -428,25 +386,20 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: a,
           body: {...meta, 'sha256': '0' * 64},
         )).status,
         409,
       );
-      await put(a, meta, 0, bytes, status: 413);
+      await put(meta, 0, bytes, status: 413);
       expect(
         (await request(
           '/web/uploads/${meta.str('id')}/complete',
           method: 'POST',
-          cookie: a,
         )).status,
         409,
       );
       expect(
-        (await request(
-          '/web/uploads/${meta.str('id')}',
-          cookie: a,
-        )).json.integer('offset'),
+        (await request('/web/uploads/${meta.str('id')}')).json.integer('offset'),
         0,
       );
     },
@@ -455,11 +408,10 @@ void main() {
   test(
     'A short or interrupted block leaves the acknowledged prefix unchanged',
     () async {
-      final cookie = await pair(), meta = metadata([1, 2, 3, 4]);
+      final meta = metadata([1, 2, 3, 4]);
       final prepared = await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: meta,
       );
       final value = receiver.records.singleWhere(
@@ -485,9 +437,9 @@ void main() {
         throwsA(isA<LanBrowserException>()),
       );
       expect(value.offset, 0);
-      await put(cookie, meta, 0, [1, 2, 3, 4]);
+      await put(meta, 0, [1, 2, 3, 4]);
       expect(
-        await File((await finish(cookie, meta)).savedPath!).readAsBytes(),
+        await File((await finish(meta)).savedPath!).readAsBytes(),
         [1, 2, 3, 4],
       );
     },
@@ -545,12 +497,11 @@ void main() {
         StorageVolume('volume', root.path),
       );
       await budget.reserveVolumes('other-download', {'volume': 80});
-      final cookie = await pair(), rejected = metadata(List.filled(20, 1));
+      final rejected = metadata(List.filled(20, 1));
       expect(
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: cookie,
           body: rejected,
         )).status,
         507,
@@ -562,17 +513,15 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: cookie,
           body: meta,
         )).status,
         200,
       );
       files.available = 10;
-      await put(cookie, meta, 0, [1], status: 507);
+      await put(meta, 0, [1], status: 507);
       expect(
         (await request(
           '/web/uploads/${meta.str('id')}',
-          cookie: cookie,
         )).json.integer('offset'),
         0,
       );
@@ -581,7 +530,6 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: cookie,
           body: metadata(List.filled(30, 1)),
         )).status,
         507,
@@ -590,7 +538,6 @@ void main() {
         (await request(
           '/web/uploads/${meta.str('id')}',
           method: 'DELETE',
-          cookie: cookie,
         )).status,
         200,
       );
@@ -598,7 +545,6 @@ void main() {
         (await request(
           '/web/uploads',
           method: 'POST',
-          cookie: cookie,
           body: rejected,
         )).status,
         200,
@@ -607,10 +553,10 @@ void main() {
   );
 
   test(
-    'Idle cleanup, logout and session expiry cancel only unfinished payloads',
+    'Idle cleanup cancels only unfinished payloads and keeps saved receipts',
     () async {
-      final cookie = await pair(), meta = metadata([1, 2]);
-      await request('/web/uploads', method: 'POST', cookie: cookie, body: meta);
+      final meta = metadata([1, 2]);
+      await request('/web/uploads', method: 'POST', body: meta);
       now = now.add(const Duration(minutes: 29));
       receiver.prune();
       expect(receiver.records.single.state, LanBrowserUploadState.waiting);
@@ -627,45 +573,43 @@ void main() {
       await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: saved,
       );
-      await put(cookie, saved, 0, [7]);
-      final receipt = await finish(cookie, saved);
+      await put(saved, 0, [7]);
+      final receipt = await finish(saved);
       final abandoned = metadata([3], path: '退出.txt');
       await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: abandoned,
       );
-      expect(
-        (await request('/web/logout', method: 'POST', cookie: cookie)).status,
-        200,
+      // The page has no session to log out of, so an unfinished payload stays
+      // open until the idle retention sweeps it.
+      expect((await request('/web/logout', method: 'POST')).status, 404);
+      expect((await request('/web/session')).status, 200);
+      final pending = receiver.records.singleWhere(
+        (u) => u.id == abandoned.str('id'),
       );
-      expect((await request('/web/session', cookie: cookie)).status, 401);
-      expect(
-        receiver.records.singleWhere((u) => u.id == abandoned.str('id')).state,
-        LanBrowserUploadState.cancelled,
-      );
+      expect(pending.state, LanBrowserUploadState.waiting);
+      now = now.add(const Duration(minutes: 30));
+      receiver.prune();
+      await until(() => pending.finished);
+      expect(pending.state, LanBrowserUploadState.cancelled);
       expect(await File(receipt.savedPath!).readAsBytes(), [7]);
-      final newCookie = await pair();
-      now = now.add(const Duration(hours: 4));
-      expect((await request('/web/session', cookie: newCookie)).status, 401);
     },
   );
 
   test(
     'Missing or changed receive cache never publishes corrupt files',
     () async {
-      final cookie = await pair(), meta = metadata([1, 2]);
-      await request('/web/uploads', method: 'POST', cookie: cookie, body: meta);
-      await put(cookie, meta, 0, [1, 2]);
+      final meta = metadata([1, 2]);
+      await request('/web/uploads', method: 'POST', body: meta);
+      await put(meta, 0, [1, 2]);
       final payload = File(
         p.join(root.path, 'web-cache', '${meta.str('id')}.part'),
       );
       await payload.delete();
-      var value = await finish(cookie, meta);
+      var value = await finish(meta);
       expect(value.error, contains('缓存已被移除'));
       expect(value.savedPath, isNull);
       expect(files.saveCount, 0);
@@ -673,14 +617,13 @@ void main() {
       await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: changed,
       );
-      await put(cookie, changed, 0, [3, 4]);
+      await put(changed, 0, [3, 4]);
       await File(
         p.join(root.path, 'web-cache', '${changed.str('id')}.part'),
       ).writeAsBytes([4, 3], flush: true);
-      value = await finish(cookie, changed);
+      value = await finish(changed);
       expect(value.error, contains('校验不一致'));
       expect(value.offset, 0);
       expect(files.saveCount, 0);
@@ -690,45 +633,42 @@ void main() {
   test(
     'Checksum mismatch remains retryable; empty files are verified and saved',
     () async {
-      final cookie = await pair(),
-          meta = metadata([
+                meta = metadata([
             1,
             2,
             3,
           ], hash: sha256.convert([3, 2, 1]).toString());
-      await request('/web/uploads', method: 'POST', cookie: cookie, body: meta);
-      await put(cookie, meta, 0, [1, 2, 3]);
-      var value = await finish(cookie, meta);
+      await request('/web/uploads', method: 'POST', body: meta);
+      await put(meta, 0, [1, 2, 3]);
+      var value = await finish(meta);
       expect(value.state, LanBrowserUploadState.failed);
       expect(value.offset, 0);
       expect(files.saveCount, 0);
-      await put(cookie, meta, 0, [3, 2, 1]);
-      value = await finish(cookie, meta);
+      await put(meta, 0, [3, 2, 1]);
+      value = await finish(meta);
       expect(await File(value.savedPath!).readAsBytes(), [3, 2, 1]);
       final empty = metadata(const [], path: '空文件.txt');
       await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: empty,
       );
-      expect(await File((await finish(cookie, empty)).savedPath!).length(), 0);
+      expect(await File((await finish(empty)).savedPath!).length(), 0);
     },
   );
 
   test(
     'A lost completion reply or parallel retry never repeats a slow platform export',
     () async {
-      final cookie = await pair(), meta = metadata([1, 2, 3]);
-      await request('/web/uploads', method: 'POST', cookie: cookie, body: meta);
-      await put(cookie, meta, 0, [1, 2, 3]);
+      final meta = metadata([1, 2, 3]);
+      await request('/web/uploads', method: 'POST', body: meta);
+      await put(meta, 0, [1, 2, 3]);
       files.saveGate = Completer<void>();
       files.saveStarted = Completer<void>();
       expect(
         (await request(
           '/web/uploads/${meta.str('id')}/complete',
           method: 'POST',
-          cookie: cookie,
         )).status,
         202,
       );
@@ -737,13 +677,12 @@ void main() {
         (await request(
           '/web/uploads/${meta.str('id')}/complete',
           method: 'POST',
-          cookie: cookie,
         )).status,
         202,
       );
       expect(files.saveCount, 1);
       files.saveGate!.complete();
-      final value = await finish(cookie, meta);
+      final value = await finish(meta);
       expect(value.state, LanBrowserUploadState.completed);
     },
   );
@@ -751,11 +690,11 @@ void main() {
   test(
     'Export failure keeps verified bytes and retry saves without retransmission',
     () async {
-      final cookie = await pair(), meta = metadata([1, 2, 3]);
-      await request('/web/uploads', method: 'POST', cookie: cookie, body: meta);
-      await put(cookie, meta, 0, [1, 2, 3]);
+      final meta = metadata([1, 2, 3]);
+      await request('/web/uploads', method: 'POST', body: meta);
+      await put(meta, 0, [1, 2, 3]);
       files.fail = true;
-      var value = await finish(cookie, meta);
+      var value = await finish(meta);
       expect(value.state, LanBrowserUploadState.failed);
       expect(value.offset, 3);
       expect(value.savedPath, isNull);
@@ -764,7 +703,7 @@ void main() {
         3,
       );
       files.fail = false;
-      value = await finish(cookie, meta);
+      value = await finish(meta);
       expect(value.state, LanBrowserUploadState.completed);
       expect(await File(value.savedPath!).readAsBytes(), [1, 2, 3]);
     },
@@ -773,24 +712,22 @@ void main() {
   test(
     'Stopping during export cleans private payload and published receipt survives restart',
     () async {
-      final cookie = await pair(), saved = metadata([1]);
+      final saved = metadata([1]);
       await request(
         '/web/uploads',
         method: 'POST',
-        cookie: cookie,
         body: saved,
       );
-      await put(cookie, saved, 0, [1]);
-      final receipt = await finish(cookie, saved);
+      await put(saved, 0, [1]);
+      final receipt = await finish(saved);
       final meta = metadata([1, 2, 3], path: 'cancelled.txt');
-      await request('/web/uploads', method: 'POST', cookie: cookie, body: meta);
-      await put(cookie, meta, 0, [1, 2, 3]);
+      await request('/web/uploads', method: 'POST', body: meta);
+      await put(meta, 0, [1, 2, 3]);
       files.saveGate = Completer<void>();
       files.saveStarted = Completer<void>();
       await request(
         '/web/uploads/${meta.str('id')}/complete',
         method: 'POST',
-        cookie: cookie,
       );
       await files.saveStarted!.future;
       final stopped = service.stop();
@@ -803,7 +740,7 @@ void main() {
       );
       expect(await File(receipt.savedPath!).readAsBytes(), [1]);
       await service.start();
-      expect((await request('/web/session', cookie: cookie)).status, 401);
+      expect((await request('/web/session')).status, 200);
       final restored = LanBrowserReceiver(
         store: store,
         cache: Directory(p.join(root.path, 'other-cache')),
@@ -832,12 +769,9 @@ void main() {
       expect(archive.findFile('分享/内容.txt')!.readBytes(), bytes);
       expect(archive.findFile('分享/空文件')!.size, 0);
       expect(archive.findFile('分享/空目录/')!.isFile, isFalse);
-      final cookie = await pair();
-      expect((await request('/web/zip/${share.manifest.token}')).status, 401);
       expect(
         (await request(
           '/web/zip/${share.manifest.token}',
-          cookie: cookie,
         )).status,
         200,
       );

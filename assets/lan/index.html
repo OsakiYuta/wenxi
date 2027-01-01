@@ -66,7 +66,7 @@
         <p id="task-error" class="error form-error" role="alert" hidden></p>
         <div class="task-actions">
           <button id="task-submit" class="primary" type="submit">添加下载</button>
-          <span id="task-help" class="footnote task-help">同一局域网内无需连接码。文件保存到这台设备的默认下载目录；每次提交一个链接。</span>
+          <span id="task-help" class="footnote task-help">同一局域网内任何设备都可直接添加，无需连接码。文件保存到这台设备的默认下载目录；每次提交一个链接。</span>
         </div>
       </form>
       <p id="task-disabled" class="footnote" hidden>此版本不支持网页添加下载任务，请在这台设备的文析助手里新建下载。</p>
@@ -77,41 +77,12 @@
       </div>
       <p class="footnote">完整进度、暂停和删除请在这台设备的文析助手下载页操作。</p>
     </section>
-    <section id="pair-view" class="pair-view" aria-labelledby="pair-title">
-      <div class="pair-heading">
-        <p class="eyebrow">设备互联</p>
-        <h1 id="pair-title">连接这台设备</h1>
-        <p class="pair-description">在浏览器里收发文件、查看分享，并让这台设备替你下载。</p>
-        <p id="pair-help">在文析助手「设备互联」中查看 6 位连接码。</p>
-        <div class="pair-capabilities">
-          <p><svg class="capability-icon" aria-hidden="true" focusable="false"><use href="#icon-file-upload" /></svg><span class="capability-body"><strong>发送文件与文件夹</strong><span>从本机选择，或直接拖入网页。</span></span></p>
-          <p><svg class="capability-icon" aria-hidden="true" focusable="false"><use href="#icon-download" /></svg><span class="capability-body"><strong>下载设备分享</strong><span>连接后查看设备分享的文件。</span></span></p>
-          <p><svg class="capability-icon" aria-hidden="true" focusable="false"><use href="#icon-link" /></svg><span class="capability-body"><strong>添加下载任务</strong><span>粘贴链接，让这台设备下载到它的下载目录。</span></span></p>
-        </div>
-      </div>
-      <form id="pair-form" class="card pair-card">
-        <div class="form-group">
-          <div class="form-row code-row">
-            <label for="pair-code">连接码</label>
-            <input id="pair-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6 位数字" aria-describedby="pair-help" required>
-          </div>
-          <div class="form-row">
-            <label for="browser-name">浏览器名称</label>
-            <input id="browser-name" name="name" type="text" maxlength="64" value="网页浏览器" autocomplete="off" required>
-          </div>
-        </div>
-        <p id="pair-error" class="error form-error" role="alert" hidden></p>
-        <button id="pair-submit" class="primary block" type="submit">连接设备</button>
-        <p class="footnote pair-footnote"><svg class="inline-icon" aria-hidden="true" focusable="false"><use href="#icon-shield" /></svg>仅限同一局域网，连接码 4 小时内有效。请保持文析助手的设备互联开启。</p>
-      </form>
-    </section>
-    <section id="transfer-view" hidden>
+    <section id="transfer-view">
       <div class="device-group card">
         <div class="device-identity">
-          <p class="device-label">已连接设备</p>
-          <h1 id="device-name">这台设备</h1>
+          <p class="device-label">这台设备</p>
+          <h1 id="device-name">文析助手</h1>
         </div>
-        <button id="disconnect" class="secondary" type="button">断开连接</button>
       </div>
       <p id="connection-error" class="notice error" role="alert" hidden></p>
       <div class="transfer-layout">
@@ -153,9 +124,9 @@
           <p class="footnote download-note">保存位置和进度见浏览器下载列表。单文件支持续传；ZIP 中断后需重新下载。</p>
         </section>
       </div>
-      <p class="page-footnote">关闭文析助手或设备互联后，连接会结束。</p>
+      <p class="page-footnote">关闭文析助手或设备互联后，页面将无法访问。</p>
     </section>
   </main>
-  <noscript><p class="notice">此页面需要启用 JavaScript 才能连接和上传文件。单个文件的完整分享链接仍可直接下载。</p></noscript>
+  <noscript><p class="notice">此页面需要启用 JavaScript 才能添加下载任务和传输文件。单个文件的完整分享链接仍可直接下载。</p></noscript>
 </body>
 </html>

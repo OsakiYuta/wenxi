@@ -135,7 +135,6 @@ void main() {
     String path, {
     String method = 'GET',
     Json? body,
-    String? cookie,
     Map<String, String> headers = const {},
     String source = '127.0.0.1',
   }) async {
@@ -152,7 +151,6 @@ void main() {
     }
     final req = await scoped.openUrl(method, address);
     req.followRedirects = false;
-    if (cookie != null) req.headers.set(HttpHeaders.cookieHeader, cookie);
     headers.forEach(req.headers.set);
     if (body != null) {
       req.headers.contentType = ContentType.json;
@@ -176,19 +174,6 @@ void main() {
     );
   }
 
-  Future<String> pair() async {
-    final result = await request(
-      '/web/pair',
-      method: 'POST',
-      body: {
-        'id': lanId(),
-        'name': '任务测试浏览器',
-        'code': service.connectionCode,
-      },
-    );
-    expect(result.status, 200);
-    return result.headers['set-cookie']!.split(';').first;
-  }
 
   void mountTasks({Duration timeout = const Duration(seconds: 2)}) {
     service.webTasks = LanWebTasks(
@@ -203,8 +188,7 @@ void main() {
     );
   }
 
-  Future<Json> submit(
-    String? cookie, {
+  Future<Json> submit({
     required String id,
     String text = 'https://example.com/files/demo.bin',
     String? code,
@@ -213,7 +197,6 @@ void main() {
     final result = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       source: source,
       body: {'id': id, 'text': text, 'code': ?code},
     );
@@ -222,14 +205,13 @@ void main() {
   }
 
   Future<Json> waitTask(
-    String? cookie,
     String id, {
     required String state,
     String source = '127.0.0.1',
   }) async {
     final watch = Stopwatch()..start();
     while (watch.elapsed < const Duration(seconds: 5)) {
-      final result = await request('/web/tasks', cookie: cookie, source: source);
+      final result = await request('/web/tasks', source: source);
       expect(result.status, 200);
       final task = result.json
           .list('tasks')
@@ -272,7 +254,7 @@ void main() {
     HttpOverrides.global = null;
   });
 
-  test('任务入口无需连接码，上传和分享仍需配对', () async {
+  test('任务入口无需连接码，跨站来源仍被拒绝', () async {
     mountTasks();
     final created = await request(
       '/web/tasks',
@@ -287,19 +269,22 @@ void main() {
     expect(listed.status, 200);
     expect(listed.json.list('tasks'), hasLength(1));
 
-    // Pairing still guards everything that reads or writes device files.
+    // A cross-site Origin is refused before any route runs.
     final result = await request(
-      '/web/uploads',
+      '/web/tasks',
       method: 'POST',
-      body: {'id': lanId(), 'path': 'a.txt', 'size': 1, 'sha256': '0' * 64},
+      body: {
+        'id': lanId(),
+        'text': 'https://example.com/files/demo.bin',
+      },
+      headers: {'Origin': 'https://outside.example'},
     );
-    expect(result.status, 401);
-    expect((await request('/web/session')).status, 401);
+    expect(result.status, 400);
+    expect((await request('/web/session')).status, 200);
   });
 
   test('未挂载任务服务时禁用状态和新入口', () async {
-    final cookie = await pair();
-    final session = await request('/web/session', cookie: cookie);
+    final session = await request('/web/session');
     expect(session.status, 200);
     expect(session.json.boolean('taskEnabled'), isFalse);
     expect(session.json.list('tasks'), isEmpty);
@@ -307,7 +292,6 @@ void main() {
     final created = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {
         'id': lanId(),
         'text': 'https://example.com/files/demo.bin',
@@ -315,7 +299,7 @@ void main() {
     );
     expect(created.status, 503);
     expect(created.json.str('code'), 'disabled');
-    final listed = await request('/web/tasks', cookie: cookie);
+    final listed = await request('/web/tasks');
     expect(listed.status, 200);
     expect(listed.json.list('tasks'), isEmpty);
   });
@@ -334,12 +318,11 @@ void main() {
       error: 'https://private.invalid/path?cookie=secret',
     );
     mountTasks();
-    final cookie = await pair();
-    final id = lanId();
-    final accepted = await submit(cookie, id: id);
+        final id = lanId();
+    final accepted = await submit(id: id);
     expect(accepted, {'id': id, 'state': 'queued'});
 
-    final task = await waitTask(cookie, id, state: 'done');
+    final task = await waitTask(id, state: 'done');
     expect(task.keys.toSet(), {
       'id',
       'state',
@@ -378,8 +361,8 @@ void main() {
     expect(spec.headers, isEmpty);
     expect(downloads.calls.single.connections, isNull);
 
-    final session = await request('/web/session', cookie: cookie);
-    final listed = await request('/web/tasks', cookie: cookie);
+    final session = await request('/web/session');
+    final listed = await request('/web/tasks');
     expect(session.json.boolean('taskEnabled'), isTrue);
     expect(session.json['tasks'], listed.json['tasks']);
   });
@@ -406,16 +389,14 @@ void main() {
       error: 'https://private.invalid/error',
     );
     mountTasks();
-    final cookie = await pair();
-    final id = lanId();
+        final id = lanId();
     await submit(
-      cookie,
       id: id,
       // Share texts copied from a cloud page are usually multi-line.
       text: 'https://pan.quark.cn/s/demo123\n提取码：old1',
       code: 'new2',
     );
-    final task = await waitTask(cookie, id, state: 'done');
+    final task = await waitTask(id, state: 'done');
 
     expect(cloud.shareCalls, hasLength(1));
     expect(cloud.shareCalls.single.kind, LinkKind.cloudShare);
@@ -457,17 +438,14 @@ void main() {
       expect(encoded, isNot(contains(forbidden)));
     }
 
-    // Tasks belong to the source address, so another cookie from the same
-    // address still sees the same list.
-    final otherCookie = await pair();
-    final otherTasks = await request('/web/tasks', cookie: otherCookie);
-    expect(otherTasks.json.list('tasks'), hasLength(1));
+    // Tasks belong to the source address, so another address sees nothing.
+    final otherTasks = await request('/web/tasks', source: '127.0.0.2');
+    expect(otherTasks.json.list('tasks'), isEmpty);
   });
 
   test('后台登录、提取码、验证码、解析密码和空间错误带机器码', () async {
     mountTasks();
-    final cookie = await pair();
-    final failures = <(Object, String)>[
+        final failures = <(Object, String)>[
       (const AccountLoginRequired('需要登录'), 'login_required'),
       (const AppException('访问码不正确'), 'passcode_invalid'),
       (
@@ -482,11 +460,10 @@ void main() {
       cloud.shareError = failure;
       final id = lanId();
       await submit(
-        cookie,
         id: id,
         text: 'https://pan.quark.cn/s/failure${++index}',
       );
-      final task = await waitTask(cookie, id, state: 'failed');
+      final task = await waitTask(id, state: 'failed');
       expect(task.str('code'), expectedCode);
       expect(task.str('error'), isNotEmpty);
     }
@@ -495,7 +472,6 @@ void main() {
     final magnet = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {
         'id': lanId(),
         'text': 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
@@ -509,11 +485,9 @@ void main() {
   test('网盘停用时在排队前返回 cloud_disabled', () async {
     cloudDisabled = true;
     mountTasks();
-    final cookie = await pair();
-    final result = await request(
+        final result = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {
         'id': lanId(),
         'text': 'https://pan.quark.cn/s/disabled123',
@@ -526,20 +500,18 @@ void main() {
 
   test('相同 id 幂等，文本或提取码变化返回 conflict', () async {
     mountTasks();
-    final cookie = await pair();
-    final id = lanId();
+        final id = lanId();
     const text = 'https://example.com/files/demo.bin';
-    await submit(cookie, id: id, text: text, code: 'a1');
-    await waitTask(cookie, id, state: 'done');
+    await submit(id: id, text: text, code: 'a1');
+    await waitTask(id, state: 'done');
 
-    final repeated = await submit(cookie, id: id, text: text, code: 'a1');
+    final repeated = await submit(id: id, text: text, code: 'a1');
     expect(repeated, {'id': id, 'state': 'done'});
     expect(downloads.calls, hasLength(1));
 
     final changedText = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {
         'id': id,
         'text': 'https://example.com/files/other.bin',
@@ -552,7 +524,6 @@ void main() {
     final changedCode = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {'id': id, 'text': text, 'code': 'b2'},
     );
     expect(changedCode.status, 409);
@@ -568,10 +539,8 @@ void main() {
     ];
     cloud.collected = [(cloud.rootFiles.single, '', '')];
     mountTasks();
-    final cookie = await pair();
-    final parsingId = lanId();
+        final parsingId = lanId();
     await submit(
-      cookie,
       id: parsingId,
       text: 'https://pan.quark.cn/s/delete123',
     );
@@ -579,57 +548,46 @@ void main() {
     final cancelled = await request(
       '/web/tasks/$parsingId',
       method: 'DELETE',
-      cookie: cookie,
     );
     expect(cancelled.status, 200);
     expect(cancelled.json, {'id': parsingId, 'state': 'cancelled'});
     cloud.shareGate!.complete();
     await until(() => service.webTasks!.activeOperations == 0);
-    final parsing = await waitTask(cookie, parsingId, state: 'cancelled');
+    final parsing = await waitTask(parsingId, state: 'cancelled');
     expect(parsing.list('files'), isEmpty);
     expect(cloud.listCalls, isEmpty);
     expect(downloads.calls, isEmpty);
 
     final directId = lanId();
-    await submit(cookie, id: directId, text: 'https://example.com/files/keep.bin');
-    final direct = await waitTask(cookie, directId, state: 'done');
+    await submit(id: directId, text: 'https://example.com/files/keep.bin');
+    final direct = await waitTask(directId, state: 'done');
     final downloadId = downloads.tasks.keys.single;
     final removed = await request(
       '/web/tasks/$directId',
       method: 'DELETE',
-      cookie: cookie,
     );
     expect(removed.status, 200);
     expect(removed.json.str('state'), 'cancelled');
     expect(downloads.task(downloadId), isNotNull);
-    final retained = await waitTask(cookie, directId, state: 'cancelled');
+    final retained = await waitTask(directId, state: 'cancelled');
     expect(retained.list('files'), hasLength(direct.list('files').length));
   });
 
-  test('登出不取消解析，关闭互联才取消', () async {
+  test('关闭互联才取消未完成的解析', () async {
     cloud.shareGate = Completer<void>();
     cloud.shareStarted = Completer<void>();
     mountTasks();
-    final cookie = await pair();
     await submit(
-      cookie,
       id: lanId(),
       text: 'https://pan.quark.cn/s/logout123',
     );
     await cloud.shareStarted!.future;
-    final logout = await request(
-      '/web/logout',
-      method: 'POST',
-      cookie: cookie,
-    );
-    expect(logout.status, 200);
-    // Tasks belong to the source address, so a pairing logout leaves them alone.
+    // The page has no session to log out of.
+    expect((await request('/web/logout', method: 'POST')).status, 404);
     expect(service.webTasks!.activeOperations, 1);
     cloud.shareGate!.complete();
     await until(() => service.webTasks!.activeOperations == 0);
     expect(cloud.listCalls, hasLength(1));
-    // The paired session is gone, but the open task route still answers.
-    expect((await request('/web/session', cookie: cookie)).status, 401);
     expect((await request('/web/tasks')).status, 200);
   });
 
@@ -638,7 +596,6 @@ void main() {
     mountTasks();
     for (var index = 0; index < 4; index++) {
       await submit(
-        null,
         id: lanId(),
         text: 'https://pan.quark.cn/s/queue${index}first',
       );
@@ -656,7 +613,6 @@ void main() {
 
     for (var index = 0; index < 4; index++) {
       await submit(
-        null,
         id: lanId(),
         text: 'https://pan.quark.cn/s/queue${index}second',
         source: '127.0.0.2',
@@ -695,11 +651,9 @@ void main() {
 
   test('多个链接在创建任务前返回 multiple_links', () async {
     mountTasks();
-    final cookie = await pair();
-    final result = await request(
+        final result = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {
         'id': lanId(),
         'text':
@@ -713,11 +667,9 @@ void main() {
 
   test('换行和制表符可用，其他控制字符在创建任务前被拒绝', () async {
     mountTasks();
-    final cookie = await pair();
-    final rejected = await request(
+        final rejected = await request(
       '/web/tasks',
       method: 'POST',
-      cookie: cookie,
       body: {
         'id': lanId(),
         'text': 'https://example.com/files/demo.bin\u0007',
@@ -728,11 +680,10 @@ void main() {
 
     final id = lanId();
     await submit(
-      cookie,
       id: id,
       text: '\thttps://example.com/files/indented.bin\r\n',
     );
-    final task = await waitTask(cookie, id, state: 'done');
+    final task = await waitTask(id, state: 'done');
     expect(task.list('files'), hasLength(1));
     expect(
       downloads.calls.single.specs.single.fileName,
@@ -743,14 +694,12 @@ void main() {
   test('超过整体超时会失败为 timeout', () async {
     cloud.shareGate = Completer<void>();
     mountTasks(timeout: const Duration(milliseconds: 40));
-    final cookie = await pair();
-    final id = lanId();
+        final id = lanId();
     await submit(
-      cookie,
       id: id,
       text: 'https://pan.quark.cn/s/timeout123',
     );
-    final task = await waitTask(cookie, id, state: 'failed');
+    final task = await waitTask(id, state: 'failed');
     expect(task.str('code'), 'timeout');
     cloud.shareGate!.complete();
   });

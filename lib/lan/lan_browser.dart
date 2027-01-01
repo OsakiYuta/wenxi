@@ -1,7 +1,5 @@
 part of 'lan_service.dart';
 
-const _browserCookie = 'wenxi_lan_browser';
-
 extension _LanBrowser on LanService {
   void _browserHome(HttpResponse response) {
     response.headers.contentType = ContentType.html;
@@ -11,34 +9,6 @@ extension _LanBrowser on LanService {
           "img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; worker-src 'none'",
     );
     response.write(lanBrowserHtml);
-  }
-
-  _LanSession _browserAuthorize(HttpRequest request, String remote) {
-    if (_forwardedSession(request) != null) {
-      throw const _LanRequestError('网页连接请求无效', 403);
-    }
-    _pruneBrowserSessions();
-    final cookies = request.cookies
-        .where((cookie) => cookie.name == _browserCookie)
-        .toList();
-    final session = cookies.length == 1
-        ? _browserSessions[cookies.single.value]
-        : null;
-    if (session == null ||
-        session.address != remote ||
-        !session.expires.isAfter(clock())) {
-      throw const _LanRequestError('网页连接已失效，请重新输入连接码', 401);
-    }
-    return session;
-  }
-
-  void _pruneBrowserSessions() {
-    for (final entry in _browserSessions.entries.toList()) {
-      if (!entry.value.expires.isAfter(clock())) {
-        _browserSessions.remove(entry.key);
-        unawaited(browserReceiver?.cancelOwner(entry.value.id));
-      }
-    }
   }
 
   LanBrowserReceiver get _browserReceiver =>
@@ -53,25 +23,12 @@ extension _LanBrowser on LanService {
         code: 'disabled',
       ));
 
-  /// Task routes are open to any LAN address. `_handle` already rejects
-  /// non-LAN peers, non-LAN Host headers and cross-site Origin, so the source
-  /// address is the only identity a task needs. Uploads and share downloads
-  /// keep requiring the pairing code.
-  bool _isOpenTaskRoute(String method, List<String> parts) =>
-      parts.length >= 2 &&
-      parts[0] == 'web' &&
-      parts[1] == 'tasks' &&
-      switch (method) {
-        'POST' || 'GET' => parts.length == 2,
-        'DELETE' => parts.length == 3,
-        _ => false,
-      };
-
   Future<void> _browserRoute(HttpRequest request, String remote) async {
     final response = request.response, path = request.uri.path;
     final read = request.method == 'GET' || request.method == 'HEAD';
     final parts = request.uri.pathSegments;
     require(_forwardedSession(request) == null, '网页连接请求无效');
+    _browserSeen[remote] = clock();
     if (read && path == '/web/app.css') {
       await loadLanBrowserAssets();
       response.headers.contentType = ContentType(
@@ -92,94 +49,11 @@ extension _LanBrowser on LanService {
       response.write(path == '/web/app.js' ? lanBrowserJs : lanBrowserSha256Js);
       return;
     }
-    if (request.method == 'POST' && path == '/web/pair') {
-      final body = await _readBody(request);
-      final attempts = _attempts.putIfAbsent(remote, () => []);
-      attempts.removeWhere((time) => clock().difference(time).inMinutes >= 1);
-      if (attempts.length >= 8) {
-        response.headers.set(HttpHeaders.retryAfterHeader, '60');
-        throw const _LanRequestError('连接码错误次数过多，请一分钟后再试', 429);
-      }
-      if (body.str('code') != connectionCode) {
-        attempts.add(clock());
-        throw const _LanRequestError('连接码不正确，请查看本机的 6 位连接码', 403);
-      }
-      final browserId = body.str('id'), browserName = body.str('name').trim();
-      require(
-        RegExp(r'^[a-f0-9]{32}$').hasMatch(browserId) &&
-            browserName.isNotEmpty &&
-            browserName.length <= 64 &&
-            !RegExp(r'[\x00-\x1f\x7f]').hasMatch(browserName),
-        '浏览器名称无效',
-      );
-      _pruneBrowserSessions();
-      // Idempotent pairing only for the same already authenticated browser.
-      // A self-reported ID cannot reclaim somebody else's pending uploads.
-      _LanSession? existing;
-      String? token;
-      final cookie = request.cookies
-          .where((c) => c.name == _browserCookie)
-          .firstOrNull;
-      final candidate = cookie == null ? null : _browserSessions[cookie.value];
-      if (candidate != null && candidate.address == remote) {
-        existing = candidate;
-        token = cookie!.value;
-      }
-      if (existing == null) {
-        require(
-          _browserSessions.length + _sessions.length < 64,
-          '连接设备过多，请稍后重试',
-        );
-        token = lanId();
-        // An owner ID is server-generated and remains private to the receiver.
-        existing = _LanSession(
-          lanId(),
-          remote,
-          browserName,
-          clock().add(const Duration(hours: 4)),
-        );
-        _browserSessions[token] = existing;
-      }
-      response.cookies.add(
-        Cookie(_browserCookie, token!)
-          ..path = '/web'
-          ..httpOnly = true
-          ..sameSite = SameSite.strict
-          ..maxAge = 4 * 60 * 60,
-      );
+    if (request.method == 'GET' && path == '/web/session') {
       _reply(response, {
-        'connected': true,
         'name': name,
         'uploadEnabled': browserReceiver != null,
         'chunkSize': lanBrowserChunkSize,
-      });
-      _changed();
-      return;
-    }
-    if (_isOpenTaskRoute(request.method, parts)) {
-      await _browserTaskRoute(request, remote);
-      return;
-    }
-    final session = _browserAuthorize(request, remote);
-    if (request.method == 'POST' && path == '/web/logout') {
-      _browserSessions.removeWhere((key, value) => identical(value, session));
-      await browserReceiver?.cancelOwner(session.id);
-      response.cookies.add(
-        Cookie(_browserCookie, '')
-          ..path = '/web'
-          ..httpOnly = true
-          ..sameSite = SameSite.strict
-          ..maxAge = 0,
-      );
-      _reply(response, {'connected': false});
-      _changed();
-    } else if (request.method == 'GET' && path == '/web/session') {
-      _reply(response, {
-        'connected': true,
-        'name': name,
-        'uploadEnabled': browserReceiver != null,
-        'chunkSize': lanBrowserChunkSize,
-        'expiresAt': session.expires.millisecondsSinceEpoch,
         'shares': shares
             .where((s) => !s.draining)
             .map(
@@ -193,26 +67,43 @@ extension _LanBrowser on LanService {
               },
             )
             .toList(),
-        'uploads': browserReceiver?.status(session.id) ?? [],
+        'uploads': browserReceiver?.status(remote) ?? [],
         'taskEnabled': webTasks != null,
         'tasks': webTasks?.tasksFor(remote) ?? const <Json>[],
       });
+    } else if (request.method == 'POST' && path == '/web/tasks') {
+      _reply(
+        response,
+        _webTasks.submit(remote, await _readBody(request)),
+        status: 202,
+      );
+    } else if (request.method == 'GET' && path == '/web/tasks') {
+      _reply(response, {'tasks': _webTasks.tasksFor(remote)});
+    } else if (parts.length == 3 &&
+        parts[0] == 'web' &&
+        parts[1] == 'tasks' &&
+        request.method == 'DELETE') {
+      final id = parts[2];
+      if (!_webTasks.cancel(remote, id)) {
+        throw const _LanRequestError('下载任务不存在', 404);
+      }
+      _reply(response, {'id': id, 'state': 'cancelled'});
     } else if (request.method == 'POST' && path == '/web/uploads') {
       final value = await _browserReceiver.prepare(
-        session.id,
-        session.name,
+        remote,
+        '网页浏览器',
         await _readBody(request),
       );
       _reply(response, value.toJson());
     } else if (parts.length == 3 &&
         parts[1] == 'uploads' &&
         request.method == 'GET') {
-      _reply(response, _browserReceiver.upload(session.id, parts[2]).toJson());
+      _reply(response, _browserReceiver.upload(remote, parts[2]).toJson());
     } else if (parts.length == 3 &&
         parts[1] == 'uploads' &&
         request.method == 'DELETE') {
-      await _browserReceiver.cancel(session.id, parts[2]);
-      _reply(response, _browserReceiver.upload(session.id, parts[2]).toJson());
+      await _browserReceiver.cancel(remote, parts[2]);
+      _reply(response, _browserReceiver.upload(remote, parts[2]).toJson());
     } else if (parts.length == 3 &&
         parts[1] == 'uploads' &&
         request.method == 'PUT') {
@@ -227,7 +118,7 @@ extension _LanBrowser on LanService {
       final start = int.tryParse(match!.group(1)!),
           end = int.tryParse(match.group(2)!);
       final total = int.tryParse(match.group(3)!);
-      final value = _browserReceiver.upload(session.id, parts[2]);
+      final value = _browserReceiver.upload(remote, parts[2]);
       require(
         start != null &&
             end != null &&
@@ -237,7 +128,7 @@ extension _LanBrowser on LanService {
         '上传范围或内容长度无效',
       );
       final next = await _browserReceiver.append(
-        session.id,
+        remote,
         value.id,
         start!,
         end! - start + 1,
@@ -248,7 +139,7 @@ extension _LanBrowser on LanService {
         parts[1] == 'uploads' &&
         parts[3] == 'complete' &&
         request.method == 'POST') {
-      final value = _browserReceiver.complete(session.id, parts[2]);
+      final value = _browserReceiver.complete(remote, parts[2]);
       _reply(
         response,
         value.toJson(),
@@ -259,30 +150,6 @@ extension _LanBrowser on LanService {
     } else {
       _reply(response, {'error': '网页请求地址不存在'}, status: 404);
     }
-  }
-
-  /// Queues downloads for the requesting LAN address. The source IP is the
-  /// task owner, so each device sees only its own tasks and quota.
-  Future<void> _browserTaskRoute(HttpRequest request, String remote) async {
-    final response = request.response, parts = request.uri.pathSegments;
-    final tasks = _webTasks;
-    if (request.method == 'POST') {
-      _reply(
-        response,
-        tasks.submit(remote, await _readBody(request)),
-        status: 202,
-      );
-      return;
-    }
-    if (request.method == 'GET') {
-      _reply(response, {'tasks': tasks.tasksFor(remote)});
-      return;
-    }
-    final id = parts[2];
-    if (!tasks.cancel(remote, id)) {
-      throw const _LanRequestError('下载任务不存在', 404);
-    }
-    _reply(response, {'id': id, 'state': 'cancelled'});
   }
 
   Future<void> _serveBrowserZip(
