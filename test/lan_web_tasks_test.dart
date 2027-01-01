@@ -139,17 +139,18 @@ void main() {
     Map<String, String> headers = const {},
     String source = '127.0.0.1',
   }) async {
-    final uri = service.base().resolve(path);
+    final address = service.base().resolve(path);
     // A task belongs to its source address, so a second address is needed to
     // exercise per-device isolation and the global quota.
-    final scoped = source == '127.0.0.1'
-        ? client
-        : (HttpClient()
-            ..findProxy = (_) => 'DIRECT'
-            ..connectionFactory = ((uri, _, _) =>
-                Socket.startConnect(uri.host, uri.port, sourceAddress: source)));
-    if (!identical(scoped, client)) addTearDown(scoped.close);
-    final req = await scoped.openUrl(method, uri);
+    HttpClient scoped = client;
+    if (source != '127.0.0.1') {
+      scoped = HttpClient()
+        ..connectionFactory = ((target, _, _) =>
+            Socket.startConnect(target.host, target.port, sourceAddress: source))
+        ..findProxy = (_) => 'DIRECT';
+      addTearDown(scoped.close);
+    }
+    final req = await scoped.openUrl(method, address);
     req.followRedirects = false;
     if (cookie != null) req.headers.set(HttpHeaders.cookieHeader, cookie);
     headers.forEach(req.headers.set);
