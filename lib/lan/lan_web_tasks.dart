@@ -382,7 +382,6 @@ class LanWebTasks {
         _ensureCloudEnabled(platform);
         return link;
     }
-    throw _unsupportedLinkFailure;
   }
 
   void _ensureCloudEnabled(CloudPlatform platform) {

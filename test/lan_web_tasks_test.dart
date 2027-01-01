@@ -201,7 +201,7 @@ void main() {
       '/web/tasks',
       method: 'POST',
       cookie: cookie,
-      body: {'id': id, 'text': text, if (code != null) 'code': code},
+      body: {'id': id, 'text': text, 'code': ?code},
     );
     expect(result.status, 202);
     return result.json;

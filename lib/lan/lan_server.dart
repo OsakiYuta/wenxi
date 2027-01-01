@@ -344,7 +344,7 @@ extension _LanServer on LanService {
         } else {
           _reply(
             response,
-            {'error': message, if (code != null) 'code': code},
+            {'error': message, 'code': ?code},
             status: status,
           );
         }
